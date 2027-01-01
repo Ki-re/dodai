@@ -387,6 +387,35 @@ fn ids_rise_within_a_transaction() {
     assert_eq!(all.len(), 20_000);
 }
 
+/// The macros have to work beside names of the product that hide those of the standard library.
+mod with_names_of_its_own {
+    pub type Result<T> = std::result::Result<T, String>;
+
+    dodai::ids! {
+        /// Identifies a box.
+        BoxId = "box_id";
+    }
+    dodai::text_enum! {
+        /// What a box is of.
+        Material { Wood = "wood" }
+    }
+
+    pub fn read(id: &str, material: &str) -> Result<(BoxId, Material)> {
+        let id = id
+            .parse()
+            .map_err(|error: dodai::Error| error.to_string())?;
+        let material = Material::from_name(material).ok_or("unknown")?;
+        Ok((id, material))
+    }
+}
+
+#[test]
+fn macros_do_not_depend_on_names_of_the_product() {
+    let text = "0193f1c0-0000-7000-8000-000000000001";
+    let (id, material) = with_names_of_its_own::read(text, "wood").unwrap();
+    assert_eq!(json!([id, material]), json!([text, "wood"]));
+}
+
 #[test]
 fn the_output_types_of_the_toys_can_be_read_back() {
     for operation in shelf_registry().iter() {
