@@ -10,6 +10,7 @@ use std::fs;
 use std::io::Write as _;
 use std::process::Stdio;
 
+use dodai::op::Paths;
 use dodai::testkit::TestHome;
 use dodai::testkit::process::{collect, finish};
 use serde_json::{Value, json};
@@ -32,6 +33,8 @@ fn describing_the_operations_opens_no_store() {
             .find(|line| line.starts_with(operation.name))
             .unwrap();
         assert_eq!(line.split_whitespace().nth(1), Some(kind), "{line}");
+        let has_paths = line.split_whitespace().nth(2) == Some("paths");
+        assert_eq!(has_paths, operation.paths != Paths::None, "{line}");
 
         let schema = run(&home, &["schema", operation.name]);
         assert!(schema.stdout.is_ascii());

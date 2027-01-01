@@ -17,7 +17,7 @@ use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::files::Files;
 use crate::home::{Home, Place};
-use crate::op::{CallMeta, Idempotency, KEY_FIELD, OpKind, Registry};
+use crate::op::{CallMeta, Idempotency, KEY_FIELD, OpKind, Paths, Registry};
 
 use args::{Cli, Command, Global, OpArgs};
 use output::{ascii_json, write_error, write_line};
@@ -165,11 +165,13 @@ fn print(text: &str) -> io::Result<()> {
     stdout.flush()
 }
 
-/// One line per operation: name, kind and the first sentence of its description.
+/// One line per operation: name, kind, whether it takes a path, and the first sentence of its
+/// description.
 fn operation_list<E>(registry: &Registry<E>) -> String {
     let mut text = String::from(
         "Operations\n\n\
-         R reads, W writes, W! requires an idempotency key, W- takes none.\n\n",
+         R reads, W writes, W! requires an idempotency key, W- takes none; paths: it reads or \
+         writes a file at a path of its input.\n\n",
     );
     let width = registry.iter().map(|op| op.name.len()).max().unwrap_or(0);
     for operation in registry.iter() {
@@ -181,11 +183,18 @@ fn operation_list<E>(registry: &Registry<E>) -> String {
                 Idempotency::Refused => "W-",
             },
         };
+        let paths = match operation.paths {
+            Paths::None => "",
+            Paths::Reads | Paths::Writes => "paths",
+        };
         let (summary, _) = operation
             .description
             .split_once(". ")
             .unwrap_or((operation.description.trim_end_matches('.'), ""));
-        text += &format!("{:width$}  {kind:2}  {summary}.\n", operation.name);
+        text += &format!(
+            "{:width$}  {kind:2}  {paths:5}  {summary}.\n",
+            operation.name
+        );
     }
     text
 }
