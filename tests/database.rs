@@ -128,3 +128,23 @@ fn an_empty_file_with_a_version_is_not_a_new_store() {
         .unwrap();
     assert_eq!(tables, 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_new_store_is_closed_to_other_users() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    for is_there in [false, true] {
+        let home = TestHome::new();
+        let path = home.path().join("shelf.db");
+        if is_there {
+            std::fs::write(&path, "").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let _database = open(home.path(), &SHELF_SCHEMA).unwrap();
+        for name in ["shelf.db", "shelf.db-wal", "shelf.db-shm"] {
+            let file = std::fs::metadata(home.path().join(name)).unwrap();
+            assert_eq!(file.permissions().mode() & 0o777, 0o600, "{name}");
+        }
+    }
+}

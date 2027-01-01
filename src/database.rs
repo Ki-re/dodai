@@ -184,11 +184,11 @@ fn check_owner(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
     Ok(())
 }
 
-/// Creates the file closed to other users, whatever its directory allows. SQLite gives the files
-/// beside it the same permissions.
+/// Creates the file closed to other users, whatever its directory allows, and closes one that is
+/// there but empty. SQLite gives the files beside it the same permissions.
 #[cfg(unix)]
 fn create_private(path: &Path) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     let created = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -199,7 +199,15 @@ fn create_private(path: &Path) -> Result<()> {
             "cannot create `{}`: {error}",
             path.display()
         ))),
-        _ => Ok(()),
+        Err(_) => {
+            // Looked at by its path: closing a handle would drop the locks that this process has.
+            if std::fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() == 0) {
+                // Fails for the file of another user and where files have no permissions.
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+            }
+            Ok(())
+        }
+        Ok(_) => Ok(()),
     }
 }
 
