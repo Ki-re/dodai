@@ -8,6 +8,7 @@ pub mod cli;
 pub mod database;
 mod engine;
 pub mod error;
+pub mod files;
 pub mod home;
 pub mod id;
 pub mod idempotency;
