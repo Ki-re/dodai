@@ -227,6 +227,19 @@ fn an_unknown_operation_suggests_the_closest_one() {
 }
 
 #[test]
+fn help_for_an_operation_and_an_empty_name_have_hints() {
+    let test = TestHome::new();
+    for (arguments, hinted) in [
+        (&["help", "item_add"][..], "`shelf <operation> --help`"),
+        (&["item_add", "name= "], "Send the name"),
+    ] {
+        let error = run(test.path(), arguments).error(2, "invalid_input");
+        let hint = error["hint"].as_str().unwrap();
+        assert!(hint.contains(hinted), "{hint}");
+    }
+}
+
+#[test]
 fn flags_win_over_the_environment_and_the_later_flag_over_the_earlier() {
     let test = TestHome::new();
     let home = test.path();

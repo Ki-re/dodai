@@ -11,7 +11,7 @@ const MAX_IDEMPOTENCY_KEY: usize = 128;
 /// A name: 1 to 200 characters on one line, not blank.
 pub fn name(field: &str, text: &str) -> Result<()> {
     if text.trim().is_empty() {
-        return Err(invalid(field, "must not be empty"));
+        return Err(invalid(field, "must not be empty").with_hint("Send the name it is known by."));
     }
     line(field, text)
 }
