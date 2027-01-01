@@ -365,11 +365,13 @@ fn tools<E>(product: &Product<E>, params: &Value) -> Outcome<Vec<Value>> {
 
 fn tool<E>(operation: &Operation<E>) -> Value {
     let is_read_only = operation.kind == OpKind::Read && operation.paths != Paths::Writes;
-    let takes_no_key = matches!(
+    // Without a key a repeated write has a second effect, so an optional one is not enough.
+    let is_idempotent = matches!(
         operation.kind,
-        OpKind::Write {
-            idempotency: Idempotency::Refused
-        }
+        OpKind::Read
+            | OpKind::Write {
+                idempotency: Idempotency::Required
+            }
     );
     let only_adds = operation.name.ends_with("_create") || operation.name.ends_with("_add");
     json!({
@@ -379,7 +381,7 @@ fn tool<E>(operation: &Operation<E>) -> Value {
         "annotations": {
             "readOnlyHint": is_read_only,
             "destructiveHint": !(is_read_only || only_adds),
-            "idempotentHint": !takes_no_key,
+            "idempotentHint": is_idempotent,
             "openWorldHint": operation.network,
         },
     })

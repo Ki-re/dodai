@@ -149,7 +149,7 @@ fn the_list_has_every_operation_as_a_tool_in_both_forms() {
     }
     // readOnly, destructive, idempotent
     for (name, expected) in [
-        ("item_add", [false, false, true]),
+        ("item_add", [false, false, false]),
         ("item_get", [true, false, true]),
         ("item_take", [false, true, true]),
         ("item_lend", [false, true, false]),
