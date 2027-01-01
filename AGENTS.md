@@ -29,6 +29,25 @@ For agents that build a product on Dodai, and for those that change Dodai. The
   may run again, so repeating it must do no harm.
 - Time, ids and the caller come from `Tx`: `now`, `new_id`, `actor`.
 
+### Files
+
+An operation with a path sets `PATHS` and uses `files::Files`, which the `Env` holds. Never open
+or create a path of the input in another way.
+
+- `open_source` in `prepare`, `write_dest` in `run`. An operation that writes a file has the
+  input field `overwrite`. The `write` of `write_dest` maps its errors with `write_failed`.
+- Its errors name the field, not the path or the file. Errors about the content do the same.
+- `filename` is a name that is safe on every system. If it was sent or stored, clean it first.
+- A server gives every call of an operation with a path a stand-in, a file of its own, also when
+  no file came: `engine.call_in(&env, …)` with a copy of the `Env` whose `Files` has the
+  `stand_in`. Without one the server would open the path that the caller named.
+
+### Outside an operation
+
+`Engine::begin` gives a `Scope`: `scope.tx()` is what an operation gets, and `scope.commit()` keeps
+what was written. Use it for a read that is no operation and to set up tests, not to go around an
+operation.
+
 ### Which idempotency
 
 | Choose | When |
