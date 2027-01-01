@@ -375,8 +375,9 @@ fn replay<E, O: Op<E>>(tx: &Tx<'_, E>, request: &Request) -> Result<Option<Reply
     let Some(response) = idempotency::lookup(tx, O::NAME, &request.key, &request.hash)? else {
         return Ok(None);
     };
-    let output = serde_json::from_value(response).map_err(|error| {
-        Error::internal(format!("cannot read a remembered response: {error}")).with_hint(
+    let output = serde_json::from_value(response).map_err(|_| {
+        // The reason could repeat what was stored.
+        Error::internal("cannot read a remembered response").with_hint(
             "The original call did take effect. Do not repeat it with a new idempotency_key; \
              read the current state instead.",
         )

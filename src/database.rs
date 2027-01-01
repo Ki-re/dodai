@@ -262,6 +262,7 @@ impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
         use rusqlite::Error as Sql;
 
+        let cause = cause(&error);
         let unreadable = matches!(
             error,
             Sql::FromSqlConversionFailure(..)
@@ -281,22 +282,39 @@ impl From<rusqlite::Error> for Error {
                 | ffi::ErrorCode::DiskFull
                 | ffi::ErrorCode::SystemIoFailure
                 | ffi::ErrorCode::CannotOpen,
-            ) => Self::io(format!("cannot read or write the store: {error}")).with_hint(
+            ) => Self::io(format!("cannot read or write the store: {cause}")).with_hint(
                 "Check that the disk of the store has free space and that its directory and files \
                  are writable, then send the same call again.",
             ),
-            Some(ffi::ErrorCode::DatabaseCorrupt | ffi::ErrorCode::NotADatabase) => corrupt(&error),
-            None if unreadable => corrupt(&error),
-            // Its text has the whole SQL.
-            _ if let Sql::SqlInputError { msg, .. } = &error => {
-                Self::internal(format!("the store failed: {msg}"))
-            }
-            _ => Self::internal(format!("the store failed: {error}")),
+            Some(ffi::ErrorCode::DatabaseCorrupt | ffi::ErrorCode::NotADatabase) => corrupt(cause),
+            None if unreadable => corrupt("a value in it is not what it should be"),
+            _ => Self::internal(format!("the store failed: {cause}")),
         }
     }
 }
 
-/// The stored data cannot be what the product wrote.
+/// What SQLite says, without text that was sent or stored: its messages can quote the values of a
+/// call, and an error of a conversion the value itself.
+fn cause(error: &rusqlite::Error) -> String {
+    use rusqlite::Error as Sql;
+
+    match error {
+        // These name the constraint and its columns.
+        Sql::SqliteFailure(failure, Some(message))
+            if failure.code == ffi::ErrorCode::ConstraintViolation =>
+        {
+            message.clone()
+        }
+        Sql::SqliteFailure(failure, _) | Sql::SqlInputError { error: failure, .. } => {
+            failure.to_string()
+        }
+        Sql::ToSqlConversionFailure(_) => "a value has no form for the database".to_owned(),
+        // The others are mistakes of the product and name what is in its code.
+        _ => error.to_string(),
+    }
+}
+
+/// The stored data cannot be what the product wrote. The cause must not repeat it.
 pub fn corrupt(cause: impl std::fmt::Display) -> Error {
     Error::store("corrupt", format!("the store is damaged: {cause}"))
         .with_hint("Restore the store from a backup.")
