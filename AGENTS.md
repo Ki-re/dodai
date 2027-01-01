@@ -15,6 +15,7 @@ For agents that build a product on Dodai, and for those that change Dodai. The
 3. **Implement `Op`** for each operation and list it in the `Registry`.
 4. **Describe the product** in a `Product` and call `cli::main`.
 5. **Test through the public API**: `Engine::run` for the rules, one process test for the binary.
+   `testkit::repeated_names` has to find nothing in the `Registry`.
 
 ### Operations
 

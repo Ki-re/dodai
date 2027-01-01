@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Barrier;
 use std::thread;
 
-use dodai::op::{Idempotency, Op, OpKind, Operation};
-use dodai::testkit::{TestHome, unreadable};
+use dodai::op::{Idempotency, Op, OpKind, Operation, Registry};
+use dodai::testkit::{TestHome, repeated_names, unreadable};
 use dodai::{CallMeta, Engine, ErrorCode, Result, Tx};
 use rusqlite::TransactionBehavior;
 use schemars::JsonSchema;
@@ -542,6 +542,17 @@ fn a_read_changes_nothing() {
     let reply = engine.run::<OddGet>(input, &CallMeta::default()).unwrap();
     assert!(reply.output.amount.is_nan());
     assert_eq!(item_count(&engine), 0);
+}
+
+#[test]
+fn two_operations_with_one_name_are_found() {
+    assert_eq!(repeated_names(shelf_registry()), [""; 0]);
+    let twice = vec![
+        Operation::of::<ItemAdd>(),
+        Operation::of::<Bad>(),
+        Operation::of::<ItemAdd>(),
+    ];
+    assert_eq!(repeated_names(&Registry::new(twice)), ["item_add"]);
 }
 
 /// Runs `work` on four handles that start at the same moment.
