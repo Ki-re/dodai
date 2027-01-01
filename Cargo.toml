@@ -1,12 +1,12 @@
 [package]
 name = "dodai"
 description = "A SQLite store with typed operations, served on the command line and over MCP"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
-publish.workspace = true
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/Ki-re/dodai"
+publish = false
 
 [features]
 # The command line, batch mode and MCP server of a product.
@@ -15,26 +15,42 @@ cli = ["dep:clap"]
 testkit = ["dep:tempfile"]
 
 [dependencies]
-clap = { workspace = true, optional = true }
-rusqlite.workspace = true
-schemars.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-serde_path_to_error.workspace = true
-sha2.workspace = true
-tempfile = { workspace = true, optional = true }
-thiserror.workspace = true
-time.workspace = true
-uuid.workspace = true
+clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context"], optional = true }
+rusqlite = { version = "0.44", features = ["bundled"] }
+schemars = "1.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+serde_path_to_error = "0.1.20"
+sha2 = "0.11"
+tempfile = { version = "3.27", optional = true }
+thiserror = "2.0.24"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+uuid = { version = "1.30", features = ["v7"] }
 
 [dev-dependencies]
-proptest.workspace = true
-tempfile.workspace = true
-
-[lints]
-workspace = true
+proptest = "1.12"
+tempfile = "3.27"
 
 # The binary that the tests of the command line run.
 [[example]]
 name = "shelf"
 required-features = ["cli"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
+# Debug information multiplies the size of the build directory.
+[profile.dev]
+debug = false
+
+[profile.test]
+debug = false

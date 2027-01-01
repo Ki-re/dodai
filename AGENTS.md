@@ -54,12 +54,23 @@ characters. Test that the instructions and the guide name only operations and fi
 
 ## Change Dodai
 
+All of these must pass:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --lib -- -D warnings
+cargo test --all-features
+```
+
 - It knows nothing about any product: no name, table, code or word of one.
 - Something moves in when a second product needs it, not before.
 - Names of fields, error codes, exit codes and the order of checks are what callers depend on.
   Changing one is a breaking change and has to be said in the commit.
+- Products pin a tag `v<version>`. A breaking change raises the second number until 1.0. Never move
+  a tag.
 - Every change is tested through the toy products, which see only the public API.
-- It has to build without features: `cargo clippy -p dodai --lib -- -D warnings`.
-- The code of the README is compiled by `cargo test -p dodai --all-features --doc`.
+- It has to build without features: `cargo clippy --lib -- -D warnings`.
+- The code of the README is compiled by `cargo test --all-features --doc`.
 - No `unsafe`, `unwrap`, `expect`, `panic!` or indexing outside tests and `testkit`. No new dependency without a
   reason that a few lines cannot answer. No AI attribution anywhere.

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Ki-re/rireki/main/assets/dodai.svg" width="112" alt="Dodai logo">
+  <img src="assets/logo.svg" width="112" alt="Dodai logo">
 </p>
 
 <h1 align="center">Dodai</h1>
@@ -148,11 +148,11 @@ jot guide                                      # how agents should use it
 
 ## Use it
 
-Dodai is not on crates.io, and its API may still change, so name a commit:
+Dodai is not on crates.io, and its API may still change, so name a version by its tag:
 
 ```toml
 [dependencies]
-dodai = { git = "https://github.com/Ki-re/rireki", rev = "<commit>", features = ["cli"] }
+dodai = { git = "https://github.com/Ki-re/dodai", tag = "v0.1.0", features = ["cli"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
@@ -181,5 +181,6 @@ show the rest of the API.
 
 ## Origin and license
 
-It started as a copy of the engine in [Buhin](https://github.com/Ki-re/buhin) at `7d710e3`.
-[MIT](https://github.com/Ki-re/rireki/blob/main/LICENSE).
+It started as a copy of the engine in [Buhin](https://github.com/Ki-re/buhin) at `7d710e3` and grew
+up in the repository of [Rireki](https://github.com/Ki-re/rireki).
+[MIT](LICENSE).
