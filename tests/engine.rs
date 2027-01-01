@@ -11,15 +11,15 @@ use std::thread;
 
 use dodai::op::{Idempotency, Op, OpKind, Operation};
 use dodai::testkit::{TestHome, unreadable};
-use dodai::{CallMeta, Engine, ErrorCode, Result, Tx};
+use dodai::{CallMeta, Engine, ErrorCode, Result, Scope, Tx};
 use rusqlite::TransactionBehavior;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use toys::{
-    IdDraw, IdDrawInput, ItemAdd, ItemAddInput, NoteInput, NoteWrite, ShelfEnv, add_with_key,
-    diary_registry, open_diary, open_shelf, shelf_registry,
+    IdDraw, IdDrawInput, ItemAdd, ItemAddInput, ItemId, NoteInput, NoteWrite, ShelfEnv,
+    add_with_key, diary_registry, open_diary, open_shelf, shelf_registry,
 };
 
 fn keyed(key: &str) -> CallMeta {
@@ -430,6 +430,53 @@ fn many_threads_never_take_more_than_there_is() {
         assert_eq!(error.code(), ErrorCode::CONFLICT);
     }
     assert_eq!(on_hand(&engine, &id), 1);
+}
+
+/// Adds an item and returns its id, in a transaction that the caller ends.
+fn insert(scope: &Scope<'_, ShelfEnv>, name: &str) -> ItemId {
+    let input = ItemAddInput {
+        name: name.to_owned(),
+        kind: None,
+        count: 1,
+        labels: Default::default(),
+    };
+    ItemAdd::run(scope.tx(), &input, 0).unwrap().item_id
+}
+
+#[test]
+fn a_transaction_outside_an_operation_is_kept_only_when_committed() {
+    let (_home, engine) = shelf();
+    let begin = || engine.begin(TransactionBehavior::Immediate, "tester");
+    let scope = begin().unwrap();
+    insert(&scope, "Saw");
+    drop(scope);
+    assert_eq!(item_count(&engine), 0);
+
+    let scope = begin().unwrap();
+    let id = insert(&scope, "Saw");
+    scope.commit().unwrap();
+    let item = call(&engine, "item_get", json!({"item_id": id})).unwrap();
+    assert_eq!(item["added_by"], "tester");
+
+    let scope = engine.begin(TransactionBehavior::Deferred, "");
+    let error = scope.unwrap().tx().conn().execute("BEGIN", []);
+    assert!(error.is_err(), "it runs in a transaction");
+    for actor in ["a\nb", &"a".repeat(201)] {
+        let error = engine.begin(TransactionBehavior::Deferred, actor);
+        assert_eq!(error.unwrap_err().details()["field"], "actor");
+    }
+}
+
+#[test]
+fn a_transaction_outside_an_operation_has_one_time_and_rising_ids() {
+    let (_home, engine) = shelf();
+    let scope = engine.begin(TransactionBehavior::Deferred, "").unwrap();
+    let now = scope.tx().now();
+    let ids: Vec<ItemId> = (0..500).map(|_| scope.tx().new_id()).collect();
+    thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(scope.tx().now(), now);
+    assert!(ids.is_sorted());
+    assert!(ids.last().unwrap() < &scope.tx().new_id());
 }
 
 #[test]

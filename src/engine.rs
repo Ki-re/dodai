@@ -1,10 +1,12 @@
 //! An open store with the operations of one product.
 
+use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::Value;
 
 use crate::database::Database;
 use crate::error::{Error, Result};
-use crate::op::{CallMeta, Op, Registry, Reply, invoke, to_json};
+use crate::op::{CallMeta, Op, Registry, Reply, Tx, invoke, to_json};
+use crate::validate;
 
 /// An open store. Open one per thread.
 #[derive(Debug)]
@@ -42,6 +44,22 @@ impl<E> Engine<E> {
         invoke::<E, O>(self, to_json(&input)?, meta)
     }
 
+    /// Begins a transaction outside an operation: deferred for a read, immediate for a write. An
+    /// operation has one already, so this is for other code, such as a `prepare` that reads
+    /// through an engine of its own, and for tests.
+    pub fn begin<'a>(
+        &'a self,
+        behavior: TransactionBehavior,
+        actor: &'a str,
+    ) -> Result<Scope<'a, E>> {
+        validate::line("actor", actor)?;
+        let transaction = self.database.begin(behavior)?;
+        Ok(Scope {
+            tx: Tx::new(self.database.connection(), &self.env, actor),
+            transaction,
+        })
+    }
+
     /// The database, for what is not an operation.
     pub fn database(&self) -> &Database {
         &self.database
@@ -50,5 +68,24 @@ impl<E> Engine<E> {
     /// What the operations need besides the database.
     pub fn env(&self) -> &E {
         &self.env
+    }
+}
+
+/// A transaction outside an operation. Dropped without `commit`, it rolls everything back.
+#[derive(Debug)]
+pub struct Scope<'a, E> {
+    tx: Tx<'a, E>,
+    transaction: Transaction<'a>,
+}
+
+impl<'a, E> Scope<'a, E> {
+    /// What an operation gets. All of the transaction has one time, and its ids rise.
+    pub fn tx(&self) -> &Tx<'a, E> {
+        &self.tx
+    }
+
+    /// Keeps what was written.
+    pub fn commit(self) -> Result<()> {
+        Ok(self.transaction.commit()?)
     }
 }
