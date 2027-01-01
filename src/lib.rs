@@ -8,6 +8,7 @@ pub mod cli;
 pub mod database;
 mod engine;
 pub mod error;
+pub mod files;
 pub mod home;
 pub mod id;
 pub mod idempotency;
@@ -26,7 +27,7 @@ pub mod text;
 pub mod time;
 pub mod validate;
 
-pub use engine::Engine;
+pub use engine::{Engine, Scope};
 pub use error::{Error, ErrorCode, Result};
 pub use json::Json;
 pub use op::{CallMeta, Op, Reply, Tx};

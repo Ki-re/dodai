@@ -14,6 +14,9 @@ use crate::string_serde;
 pub struct Timestamp(OffsetDateTime);
 
 impl Timestamp {
+    /// 1970-01-01T00:00:00Z, for a value that needs a time and has none.
+    pub const UNIX_EPOCH: Self = Self(OffsetDateTime::UNIX_EPOCH);
+
     /// The clock, for the store and tests only: an operation takes the time from its transaction.
     pub fn now() -> Self {
         Self(OffsetDateTime::now_utc().truncate_to_millisecond())
@@ -122,6 +125,13 @@ mod tests {
             json!(schema),
             json!({"type": "string", "format": "date-time"})
         );
+    }
+
+    #[test]
+    fn the_epoch_is_where_the_milliseconds_begin() {
+        assert_eq!(Timestamp::UNIX_EPOCH.unix_millis(), 0);
+        let text = Timestamp::UNIX_EPOCH.to_string();
+        assert_eq!(text, "1970-01-01T00:00:00.000Z");
     }
 
     #[test]
