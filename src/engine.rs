@@ -33,15 +33,31 @@ impl<E> Engine<E> {
 
     /// Calls the operation named `op` with a JSON input.
     pub fn call(&self, op: &str, input: Value, meta: &CallMeta) -> Result<Value> {
+        self.call_in(&self.env, op, input, meta)
+    }
+
+    /// Like `call`, with `env` in place of that of the engine for this one call. A repeated call
+    /// with the same key is the same request in any environment.
+    pub fn call_in(&self, env: &E, op: &str, input: Value, meta: &CallMeta) -> Result<Value> {
         self.registry
             .get(op)
             .ok_or_else(Error::unknown_op)?
-            .call(self, input, meta)
+            .call(self, env, input, meta)
     }
 
     /// Calls the operation `O` with a typed input. The same rules apply as in `call`.
     pub fn run<O: Op<E>>(&self, input: O::Input, meta: &CallMeta) -> Result<Reply<O::Output>> {
-        invoke::<E, O>(self, to_json(&input)?, meta)
+        self.run_in::<O>(&self.env, input, meta)
+    }
+
+    /// Like `run`, with `env` in place of that of the engine for this one call.
+    pub fn run_in<O: Op<E>>(
+        &self,
+        env: &E,
+        input: O::Input,
+        meta: &CallMeta,
+    ) -> Result<Reply<O::Output>> {
+        invoke::<E, O>(self, env, to_json(&input)?, meta)
     }
 
     /// Begins a transaction outside an operation: deferred for a read, immediate for a write. An

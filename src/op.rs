@@ -197,7 +197,7 @@ pub struct Operation<E: 'static> {
     pub input_schema: Value,
     /// The JSON Schema of its output, with the replay marker of a write.
     pub output_schema: Value,
-    call: fn(&Engine<E>, Value, &CallMeta) -> Result<Value>,
+    call: fn(&Engine<E>, &E, Value, &CallMeta) -> Result<Value>,
     /// What `testkit::unreadable` finds in its output.
     #[cfg(feature = "testkit")]
     pub unreadable_outputs: Vec<String>,
@@ -243,8 +243,14 @@ impl<E> Operation<E> {
     }
 
     /// Calls the operation with a JSON input. `replayed: true` marks a remembered output.
-    pub(crate) fn call(&self, engine: &Engine<E>, input: Value, meta: &CallMeta) -> Result<Value> {
-        (self.call)(engine, input, meta)
+    pub(crate) fn call(
+        &self,
+        engine: &Engine<E>,
+        env: &E,
+        input: Value,
+        meta: &CallMeta,
+    ) -> Result<Value> {
+        (self.call)(engine, env, input, meta)
     }
 }
 
@@ -274,8 +280,8 @@ fn add_property(schema: &mut Value, name: &str, property: Value, is_required: bo
     }
 }
 
-fn call<E, O: Op<E>>(engine: &Engine<E>, input: Value, meta: &CallMeta) -> Result<Value> {
-    let Reply { output, replayed } = invoke::<E, O>(engine, input, meta)?;
+fn call<E, O: Op<E>>(engine: &Engine<E>, env: &E, input: Value, meta: &CallMeta) -> Result<Value> {
+    let Reply { output, replayed } = invoke::<E, O>(engine, env, input, meta)?;
     let mut output = to_json(&output)?;
     if replayed && let Some(output) = output.as_object_mut() {
         output.insert(REPLAYED_FIELD.to_owned(), true.into());
@@ -292,6 +298,7 @@ struct Request {
 /// Every call of every interface runs through here.
 pub(crate) fn invoke<E, O: Op<E>>(
     engine: &Engine<E>,
+    env: &E,
     input: Value,
     meta: &CallMeta,
 ) -> Result<Reply<O::Output>> {
@@ -330,7 +337,7 @@ pub(crate) fn invoke<E, O: Op<E>>(
     {
         return Ok(reply);
     }
-    let prepared = match O::prepare(engine.env(), &input) {
+    let prepared = match O::prepare(env, &input) {
         Ok(prepared) => prepared,
         // The same call may have committed meanwhile and its caller removed the file. An error of
         // this lookup replaces that of `prepare`.
@@ -344,7 +351,7 @@ pub(crate) fn invoke<E, O: Op<E>>(
 
     // Dropping the transaction on an error rolls everything back.
     let transaction = engine.database().begin(behavior)?;
-    let tx = Tx::new(&transaction, engine.env(), &meta.actor);
+    let tx = Tx::new(&transaction, env, &meta.actor);
     if let Some(request) = &request
         && let Some(reply) = replay::<E, O>(&tx, request)?
     {

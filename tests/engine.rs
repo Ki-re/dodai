@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use toys::{
-    IdDraw, IdDrawInput, ItemAdd, ItemAddInput, ItemId, NoteInput, NoteWrite, ShelfEnv,
+    DiaryEnv, IdDraw, IdDrawInput, ItemAdd, ItemAddInput, ItemId, NoteInput, NoteWrite, ShelfEnv,
     add_with_key, diary_registry, open_diary, open_shelf, shelf_registry,
 };
 
@@ -430,6 +430,48 @@ fn many_threads_never_take_more_than_there_is() {
         assert_eq!(error.code(), ErrorCode::CONFLICT);
     }
     assert_eq!(on_hand(&engine, &id), 1);
+}
+
+#[test]
+fn one_call_can_have_another_environment() {
+    let home = TestHome::new();
+    let diary = open_diary(home.home()).unwrap();
+    let other = DiaryEnv {
+        signature: "somebody else",
+    };
+    let input = json!({"text": "dear"});
+    let write_in = |env| diary.call_in(env, "note_write", input.clone(), &keyed("k"));
+    let first = write_in(&other).unwrap();
+    assert_eq!(first["signed"], "somebody else");
+    // The environment is no part of the request.
+    let again = diary
+        .call("note_write", input.clone(), &keyed("k"))
+        .unwrap();
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["note_id"], first["note_id"]);
+
+    let note = || NoteInput {
+        text: "again".to_owned(),
+    };
+    let meta = CallMeta::default();
+    let signed = |reply: dodai::Reply<toys::Note>| reply.output.signed;
+    let typed = diary.run_in::<NoteWrite>(&other, note(), &meta).unwrap();
+    assert_eq!(signed(typed), "somebody else");
+    let typed = diary.run::<NoteWrite>(note(), &meta).unwrap();
+    assert_eq!(signed(typed), "yours truly");
+}
+
+#[test]
+fn preparing_a_call_sees_its_environment() {
+    let (home, engine) = shelf();
+    let other = open_shelf(home.home()).unwrap();
+    let input = json!({"name": "Saw"});
+    let meta = CallMeta::default();
+    let added = engine.call_in(other.env(), "item_add", input, &meta);
+    assert_eq!(added.unwrap()["prepared"], 1);
+    for (env, times) in [(engine.env(), 0), (other.env(), 1)] {
+        assert_eq!((env.prepared.get(), env.runs.get()), (times, times));
+    }
 }
 
 /// Adds an item and returns its id, in a transaction that the caller ends.
