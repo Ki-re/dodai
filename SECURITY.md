@@ -11,7 +11,7 @@ Use [private vulnerability reporting](https://github.com/Ki-re/dodai/security/ad
 Do not open a public issue or pull request.
 
 Say which version is affected, how to reproduce it, and what an attacker gains. A small
-product like `examples/shelf.rs` shows a problem best. Use invented data, never real tokens.
+product like the one in the README shows a problem best. Use invented data, never real tokens.
 
 Most useful are reports about a repeated call that takes effect twice, a store that loses or
 mixes up data, files read or written outside the path that was given, and errors that repeat

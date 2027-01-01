@@ -18,3 +18,5 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+        # Its types are part of the API, so products have to follow. It gets its own pull request.
+        exclude-patterns: [rusqlite]
