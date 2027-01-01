@@ -5,6 +5,7 @@ use std::io::{self, BufRead, Write};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::input::without_mark;
 use super::output::write_line;
 use super::session::Session;
 use crate::error::{Error, Result};
@@ -55,6 +56,6 @@ fn call<E>(line: &[u8], session: &mut Session<E>, actor: &str) -> Result<Value> 
 
 fn parse(line: &[u8]) -> serde_json::Result<Request> {
     // Read directly, the struct would also accept an array of its fields.
-    let fields: Map<String, Value> = serde_json::from_slice(line)?;
+    let fields: Map<String, Value> = serde_json::from_slice(without_mark(line))?;
     serde_json::from_value(Value::Object(fields))
 }

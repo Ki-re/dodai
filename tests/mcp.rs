@@ -294,6 +294,16 @@ fn a_line_that_is_no_request_is_answered_without_an_id() {
 }
 
 #[test]
+fn a_byte_order_mark_is_no_part_of_the_first_line() {
+    let test = TestHome::new();
+    let mut mcp = Mcp::start(test.path());
+    mcp.0
+        .send_line("\u{feff}{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}");
+    assert_eq!(mcp.receive()["result"], json!({}));
+    mcp.close();
+}
+
+#[test]
 fn an_oversized_line_is_skipped() {
     let test = TestHome::new();
     let mut mcp = Mcp::start(test.path());

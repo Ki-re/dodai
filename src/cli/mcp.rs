@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::Product;
+use super::input::without_mark;
 use super::output::write_line;
 use super::session::Session;
 use crate::op::{CallMeta, Idempotency, OpKind, Operation, Paths};
@@ -147,7 +148,7 @@ impl<E> Server<E> {
     /// The message to send back, if any.
     fn answer(&mut self, line: &[u8]) -> Option<Value> {
         // Without the line break, the place of the error is always in line 1.
-        let message = match serde_json::from_slice::<Value>(line.trim_ascii_end()) {
+        let message = match serde_json::from_slice::<Value>(without_mark(line).trim_ascii_end()) {
             Ok(message) => message,
             Err(error) => {
                 let message = format!("Parse error: the line is not JSON: {error}");
