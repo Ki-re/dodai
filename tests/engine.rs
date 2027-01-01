@@ -432,6 +432,89 @@ fn a_skipped_field_without_a_default_is_found() {
     assert_eq!(Operation::of::<Bad>().unreadable_outputs, expected);
 }
 
+/// An output with an amount that JSON may not have.
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct Odd {
+    amount: f64,
+    by_kind: BTreeMap<Option<u32>, u32>,
+}
+
+/// What is odd about the output.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OddInput {
+    has_bad_key: bool,
+}
+
+fn add_odd(tx: &Tx<'_, ShelfEnv>, input: &OddInput) -> Result<Odd> {
+    tx.conn()
+        .execute("INSERT INTO items VALUES ('odd', 'odd', 'book', 0, '')", [])?;
+    let by_kind = input.has_bad_key.then_some((None, 1));
+    Ok(Odd {
+        amount: f64::NAN,
+        by_kind: by_kind.into_iter().collect(),
+    })
+}
+
+struct OddAdd;
+
+impl Op<ShelfEnv> for OddAdd {
+    const NAME: &'static str = "odd_add";
+    const DESCRIPTION: &'static str = "";
+    const KIND: OpKind = OpKind::Write {
+        idempotency: Idempotency::Optional,
+    };
+    type Input = OddInput;
+    type Output = Odd;
+    type Prepared = ();
+
+    fn run(tx: &Tx<'_, ShelfEnv>, input: &OddInput, (): ()) -> Result<Odd> {
+        add_odd(tx, input)
+    }
+}
+
+struct OddGet;
+
+impl Op<ShelfEnv> for OddGet {
+    const NAME: &'static str = "odd_get";
+    const DESCRIPTION: &'static str = "";
+    const KIND: OpKind = OpKind::Read;
+    type Input = OddInput;
+    type Output = Odd;
+    type Prepared = ();
+
+    fn run(tx: &Tx<'_, ShelfEnv>, input: &OddInput, (): ()) -> Result<Odd> {
+        add_odd(tx, input)
+    }
+}
+
+#[test]
+fn an_output_that_cannot_be_written_or_remembered_changes_nothing() {
+    let (_home, engine) = shelf();
+    for (has_bad_key, meta) in [
+        (true, CallMeta::default()),
+        (true, keyed("k")),
+        // JSON has no such number, so a retry would find null.
+        (false, keyed("k")),
+    ] {
+        let error = engine
+            .run::<OddAdd>(OddInput { has_bad_key }, &meta)
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::INTERNAL);
+        assert_eq!(item_count(&engine), 0);
+    }
+}
+
+#[test]
+fn a_read_changes_nothing() {
+    let (_home, engine) = shelf();
+    let input = OddInput { has_bad_key: false };
+    let reply = engine.run::<OddGet>(input, &CallMeta::default()).unwrap();
+    assert!(reply.output.amount.is_nan());
+    assert_eq!(item_count(&engine), 0);
+}
+
 /// Runs `work` on four handles that start at the same moment.
 fn race<T: Send>(home: &TestHome, work: impl Fn(&Engine<ShelfEnv>, usize) -> T + Sync) -> Vec<T> {
     let handles: Vec<_> = (0..4).map(|_| open_shelf(home.home()).unwrap()).collect();

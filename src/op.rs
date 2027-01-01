@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use rusqlite::{Connection, TransactionBehavior};
 use schemars::JsonSchema;
 use schemars::generate::{Contract, SchemaSettings};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize as _, Serialize};
 use serde_json::{Map, Value, json};
 use serde_path_to_error::Segment;
 use sha2::{Digest, Sha256};
@@ -26,7 +26,7 @@ const REPLAYED_FIELD: &str = "replayed";
 /// Whether an operation changes the store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpKind {
-    /// It changes nothing.
+    /// It changes nothing: what it writes is not committed.
     Read,
     /// It changes the store, once per idempotency key.
     Write {
@@ -74,7 +74,8 @@ pub trait Op<E>: 'static {
     const NETWORK: bool = false;
     /// A struct with `deny_unknown_fields`.
     type Input: DeserializeOwned + Serialize + JsonSchema;
-    /// A struct that can be read back from its own JSON.
+    /// A struct that can be read back from its own JSON. A write with a key that returns
+    /// another one fails and changes nothing.
     type Output: Serialize + DeserializeOwned + JsonSchema;
     /// What `prepare` hands to `run`.
     type Prepared: Default;
@@ -351,10 +352,17 @@ pub(crate) fn invoke<E, O: Op<E>>(
         return Ok(reply);
     }
     let output = O::run(&tx, &input, prepared)?;
-    if let Some(Request { key, hash }) = &request {
-        idempotency::store(&tx, O::NAME, key, hash, &to_json(&output)?)?;
+    // A read is not committed, so it cannot change the store.
+    if O::KIND != OpKind::Read {
+        // An output that cannot be written or read back has to fail while nothing counts yet.
+        let response = to_json(&output)?;
+        if let Some(Request { key, hash }) = &request {
+            O::Output::deserialize(&response)
+                .map_err(|_| Error::internal("the result could not be read back for a retry"))?;
+            idempotency::store(&tx, O::NAME, key, hash, &response)?;
+        }
+        transaction.commit()?;
     }
-    transaction.commit()?;
     Ok(Reply {
         output,
         replayed: false,
