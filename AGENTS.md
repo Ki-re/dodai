@@ -8,9 +8,10 @@ For agents that build a product on Dodai, and for those that change Dodai. The
 1. **Decide the operations first.** Each is one thing a caller wants done, named
    `<group>_<verb>`: `note_add`, `note_find`. If a caller always needs two calls in a row and the
    state between them is wrong, it is one operation.
-2. **Write the schema** as a list of migrations. The first sets `PRAGMA application_id` to the
-   number in `Schema`. `idempotency::TABLE` has to be in one of them. Once a version is in use, never edit
-   a migration; add one.
+2. **Write the schema** as a list of migrations. `idempotency::TABLE` has to be in one of them.
+   Opening the store sets `application_id` and `user_version` from `Schema`. Once a version is in
+   use, never edit a migration; add one. A migration can rebuild a table: `foreign_keys` is off
+   while it runs, and the references are checked before the commit.
 3. **Implement `Op`** for each operation and list it in the `Registry`.
 4. **Describe the product** in a `Product` and call `cli::main`.
 5. **Test through the public API**: `Engine::run` for the rules, one process test for the binary.

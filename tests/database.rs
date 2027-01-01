@@ -94,3 +94,37 @@ fn a_migration_that_breaks_a_reference_changes_nothing() {
     let database = open(home.path(), &BEFORE).unwrap();
     assert_eq!(number(&database, "SELECT count(*) FROM items"), 1);
 }
+
+#[test]
+fn the_schema_alone_marks_the_file_as_one_of_the_product() {
+    // The highest bit is part of the number, and a migration that sets another one does not count.
+    const MARKED: Schema = Schema {
+        application_id: i32::MIN,
+        migrations: &["CREATE TABLE a (b TEXT) STRICT; PRAGMA application_id = 5;"],
+        ..SHELF_SCHEMA
+    };
+    let home = TestHome::new();
+    for _ in 0..2 {
+        let database = open(home.path(), &MARKED).unwrap();
+        assert_eq!(
+            number(&database, "PRAGMA application_id"),
+            i64::from(i32::MIN)
+        );
+    }
+}
+
+#[test]
+fn an_empty_file_with_a_version_is_not_a_new_store() {
+    let home = TestHome::new();
+    let path = home.path().join("shelf.db");
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("PRAGMA user_version = 1").unwrap();
+    drop(other);
+    let error = open(home.path(), &SHELF_SCHEMA).unwrap_err();
+    assert_eq!(error.details()["reason"], "not_a_shelf_store");
+    let other = rusqlite::Connection::open(&path).unwrap();
+    let tables: i64 = other
+        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(tables, 0);
+}

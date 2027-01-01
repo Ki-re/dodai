@@ -22,8 +22,8 @@ pub struct Schema {
     pub product: &'static str,
     /// `details.reason` when the file belongs to another program, such as `not_an_example_store`.
     pub foreign_reason: &'static str,
-    /// Expected `PRAGMA application_id` set by the first migration.
-    pub application_id: i64,
+    /// The `PRAGMA application_id` of the file, set with the version.
+    pub application_id: i32,
     /// SQL scripts taking the schema from version `index` to `index + 1`. They run with
     /// `foreign_keys` off, so that one can rebuild a table; the references are checked at the end.
     pub migrations: &'static [&'static str],
@@ -146,7 +146,10 @@ fn migrate(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
                 schema.product
             )));
         }
-        transaction.execute_batch(&format!("PRAGMA user_version = {schema_version}"))?;
+        transaction.execute_batch(&format!(
+            "PRAGMA application_id = {}; PRAGMA user_version = {schema_version}",
+            schema.application_id
+        ))?;
     }
     Ok(transaction.commit()?)
 }
@@ -173,8 +176,8 @@ fn check_owner(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
             Some(ffi::ErrorCode::NotADatabase) => foreign(),
             _ => error.into(),
         })?;
-    let application_id: i64 = conn.pragma_query_one(None, "application_id")?;
-    let is_new = objects == 0 && application_id == 0;
+    let application_id: i32 = conn.pragma_query_one(None, "application_id")?;
+    let is_new = objects == 0 && application_id == 0 && user_version(conn)? == 0;
     if !is_new && application_id != schema.application_id {
         return Err(foreign());
     }
@@ -322,9 +325,8 @@ mod tests {
 
     use super::*;
 
-    const TEST_APP_ID: i64 = 0x5445_5354;
-    const TEST_MIGRATIONS: [&str; 1] =
-        ["PRAGMA application_id = 0x54455354; CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT;"];
+    const TEST_APP_ID: i32 = 0x5445_5354;
+    const TEST_MIGRATIONS: [&str; 1] = ["CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT;"];
     const TEST_SCHEMA: Schema = Schema {
         product: "Test",
         foreign_reason: "not_a_test_store",
@@ -343,7 +345,7 @@ mod tests {
         assert_eq!(number("synchronous"), 2);
         assert_eq!(number("foreign_keys"), 1);
         assert_eq!(number("recursive_triggers"), 1);
-        assert_eq!(number("application_id"), TEST_APP_ID);
+        assert_eq!(number("application_id"), i64::from(TEST_APP_ID));
         assert_eq!(number("user_version"), 1);
         let mode: String = transaction.pragma_query_one(None, "journal_mode").unwrap();
         assert_eq!(mode, "wal");

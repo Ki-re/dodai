@@ -60,8 +60,7 @@ const SCHEMA: Schema = Schema {
     foreign_reason: "not_a_jot_store",
     application_id: 0x4a4f_5421,
     migrations: &[
-        "PRAGMA application_id = 0x4a4f5421;
-         CREATE TABLE notes (id TEXT PRIMARY KEY, text TEXT NOT NULL, actor TEXT NOT NULL) STRICT;",
+        "CREATE TABLE notes (id TEXT PRIMARY KEY, text TEXT NOT NULL, actor TEXT NOT NULL) STRICT;",
         idempotency::TABLE,
     ],
 };
