@@ -7,8 +7,11 @@ mod common;
 mod toys;
 
 use std::fs;
+use std::io::Write as _;
+use std::process::Stdio;
 
 use dodai::testkit::TestHome;
+use dodai::testkit::process::collect;
 use serde_json::{Value, json};
 
 use common::{add, count, run, run_with_stdin, shelf};
@@ -148,6 +151,41 @@ fn a_repeated_call_with_the_same_key_is_replayed() {
     assert_eq!(second["replayed"], true);
     assert_eq!(second["item_id"], first["item_id"]);
     assert_eq!(count(home), 1);
+}
+
+#[test]
+fn a_lost_result_is_got_again_with_the_key_only() {
+    let test = TestHome::new();
+    let home = test.path();
+    let flag = ["--idempotency-key", "a"];
+    let field = ["idempotency_key=b"];
+    for (name, key, hinted) in [
+        ("name=flag", &flag[..], "same idempotency_key"),
+        ("name=field", &field[..], "same idempotency_key"),
+        ("name=none", &[], "do not repeat it"),
+    ] {
+        let mut command = shelf(home);
+        command.args(["item_add", "--json", "-", name]).args(key);
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // It waits for its input, so nobody reads its stdout any more when it writes.
+        drop(child.stdout.take());
+        child.stdin.take().unwrap().write_all(b"{}").unwrap();
+        let error = collect(child).error(1, "io");
+        let hint = error["hint"].as_str().unwrap();
+        assert!(hint.contains("did take effect"), "{hint}");
+        assert!(hint.contains(hinted), "{hint}");
+        if !key.is_empty() {
+            let mut arguments = vec!["item_add", name];
+            arguments.extend(key);
+            assert_eq!(run(home, &arguments).json()["replayed"], true);
+        }
+    }
+    assert_eq!(count(home), 3);
 }
 
 #[test]

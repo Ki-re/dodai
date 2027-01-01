@@ -20,7 +20,7 @@ use crate::text::hex;
 use crate::time::Timestamp;
 use crate::validate;
 
-const KEY_FIELD: &str = "idempotency_key";
+pub(crate) const KEY_FIELD: &str = "idempotency_key";
 const REPLAYED_FIELD: &str = "replayed";
 
 /// Whether an operation changes the store.
