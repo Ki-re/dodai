@@ -26,7 +26,12 @@ For agents that build a product on Dodai, and for those that change Dodai. The
   tests, `testkit::unreadable` has to find nothing.
 - Doc comments on types and fields become the schema. Write them for the agent that calls: what
   goes in, and what to do with what comes out.
+  MCP clients see only the input. What they have to do with the output belongs in `DESCRIPTION`
+  or the instructions.
 - `DESCRIPTION` says what it does **and when to use it**.
+- A name that ends in `_add` or `_create` tells MCP clients that the write only adds. Every other write
+  is announced as one that may destroy something.
+- A `Read` is never committed, so what it writes to the store is lost.
 - Check everything in `run`. It is one transaction, and a write holds the lock from the start.
   A check before the call, or in an interface, can be out of date.
 - Slow work, such as files and network, goes into `prepare`. It runs before the transaction and

@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::json::Json;
 use crate::op::Tx;
 
-/// The table that keeps them. A product has it in its first migration.
+/// The table that keeps them. A product has it in one of its migrations.
 pub const TABLE: &str = "\
 CREATE TABLE idempotency (
   op           TEXT NOT NULL,
