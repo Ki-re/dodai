@@ -24,7 +24,8 @@ pub struct Schema {
     pub foreign_reason: &'static str,
     /// Expected `PRAGMA application_id` set by the first migration.
     pub application_id: i64,
-    /// SQL scripts taking the schema from version `index` to `index + 1`.
+    /// SQL scripts taking the schema from version `index` to `index + 1`. They run with
+    /// `foreign_keys` off, so that one can rebuild a table; the references are checked at the end.
     pub migrations: &'static [&'static str],
 }
 
@@ -103,7 +104,12 @@ fn prepare(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
 
     let schema_version = schema.migrations.len();
     if user_version(conn)? < schema_version {
-        migrate(conn, path, schema)?;
+        // Dropping a table deletes its rows, and with them or against them those that refer to it.
+        // SQLite ignores this pragma inside a transaction.
+        conn.pragma_update(None, "foreign_keys", false)?;
+        let migrated = migrate(conn, path, schema);
+        conn.pragma_update(None, "foreign_keys", true)?;
+        migrated?;
     }
     if user_version(conn)? > schema_version {
         let product = schema.product;
@@ -125,6 +131,20 @@ fn migrate(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
     if version < schema_version {
         for migration in schema.migrations.iter().skip(version) {
             transaction.execute_batch(migration)?;
+        }
+        if transaction
+            .prepare("PRAGMA foreign_key_check")?
+            .exists([])?
+        {
+            return Err(Error::store(
+                "broken_references",
+                "the store cannot be upgraded, because rows would refer to missing ones; nothing was \
+                 changed",
+            )
+            .with_hint(format!(
+                "Go on with the version of {} that wrote the store, and report this.",
+                schema.product
+            )));
         }
         transaction.execute_batch(&format!("PRAGMA user_version = {schema_version}"))?;
     }
@@ -356,6 +376,20 @@ mod tests {
         let error = Database::open(&newer_path, &TEST_SCHEMA).unwrap_err();
         assert_eq!(error.code(), ErrorCode::STORE);
         assert_eq!(error.details()["reason"], "too_new");
+    }
+
+    #[test]
+    fn foreign_keys_are_on_again_after_a_failed_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.db");
+        let conn = Connection::open(&path).unwrap();
+        let broken = Schema {
+            migrations: &["nonsense"],
+            ..TEST_SCHEMA
+        };
+        prepare(&conn, &path, &broken).unwrap_err();
+        let on: i64 = conn.pragma_query_one(None, "foreign_keys").unwrap();
+        assert_eq!(on, 1);
     }
 
     #[test]
