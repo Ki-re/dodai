@@ -15,6 +15,7 @@ use serde_json::json;
 
 use crate::engine::Engine;
 use crate::error::{Error, Result};
+use crate::files::Files;
 use crate::home::{Home, Place};
 use crate::op::{CallMeta, Idempotency, KEY_FIELD, OpKind, Registry};
 
@@ -43,6 +44,8 @@ pub struct Product<E: 'static> {
     pub registry: fn() -> &'static Registry<E>,
     /// Opens the store in a directory and creates it when there is none.
     pub open: fn(&Home) -> Result<Engine<E>>,
+    /// The rules for the file of `--out` beside the store in a directory. Opens nothing.
+    pub files: fn(Home) -> Files,
 }
 
 /// Runs the command line of the product with the arguments of this process.
@@ -92,8 +95,8 @@ fn run<E>(product: &'static Product<E>) -> Result<()> {
     done.map_err(|error| Error::io(format!("cannot use stdin or stdout: {error}")))
 }
 
-/// Calls one operation. The input and `--raw` are checked before the operation runs, so that a
-/// write does not commit with nowhere to put its result.
+/// Calls one operation. The input, `--raw` and the place of `--out` are checked before the
+/// operation runs, so that a write does not commit with nowhere to put its result.
 fn call<E>(product: &'static Product<E>, outer: Global, argv: Vec<OsString>) -> Result<()> {
     let mut argv = argv.into_iter();
     let name = argv.next().unwrap_or_default();
@@ -106,21 +109,45 @@ fn call<E>(product: &'static Product<E>, outer: Global, argv: Vec<OsString>) -> 
         output::check_raw(&operation.output_schema, field)?;
     }
     let input = input::read(&args, product.name, operation)?;
+    // A relative path belongs to the working directory.
+    let out = args.out.as_ref().map(std::path::absolute).transpose();
+    let out = out.map_err(|error| {
+        Error::io(format!(
+            "cannot find the working directory for --out: {error}"
+        ))
+    })?;
+
     let global = args.global.or(outer);
     let meta = CallMeta {
         actor: global.actor(product.actor_variable).unwrap_or_default(),
         idempotency_key: args.idempotency_key,
     };
     let has_key = meta.idempotency_key.is_some() || input.get(KEY_FIELD).is_some();
-    let engine = (product.open)(&Home::resolve(global.home, product.place)?)?;
-    let result = engine.call(operation.name, input, &meta)?;
-    let text = match &args.raw {
-        Some(field) => output::raw(&result, field)?,
-        None => ascii_json(&result, args.pretty)? + "\n",
+    let mut session = Session::new(product, global.home);
+    session.open()?;
+    let files = match &out {
+        Some(_) => Some((product.files)(session.home()?)),
+        None => None,
     };
-    print(&text).map_err(|error| {
-        let error = write_error(&error);
-        if operation.kind == OpKind::Read {
+
+    let mut is_done = false;
+    let produce = || {
+        let result = session.call(operation.name, input, &meta)?;
+        is_done = true;
+        match &args.raw {
+            Some(field) => output::raw(&result, field),
+            None => Ok(ascii_json(&result, args.pretty)? + "\n"),
+        }
+    };
+    let delivered = match files.as_ref().zip(out.as_deref()) {
+        Some((files, path)) => files.write_out(path, args.force, |file| {
+            file.write_all(produce()?.as_bytes())
+                .map_err(|error| files.write_failed("--out", &error))
+        }),
+        None => produce().and_then(|text| print(&text).map_err(|error| write_error(&error))),
+    };
+    delivered.map_err(|error| {
+        if !is_done || operation.kind == OpKind::Read {
             return error;
         }
         error.with_hint(if has_key {

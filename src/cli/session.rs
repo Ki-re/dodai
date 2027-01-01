@@ -71,17 +71,28 @@ impl<E> Session<E> {
         }
     }
 
+    /// The directory of the store, which `--out` must not write into.
+    pub fn home(&self) -> Result<Home> {
+        Home::resolve(self.home.clone(), self.product.place)
+    }
+
+    /// Opens the store, unless it is open.
+    pub fn open(&mut self) -> Result<()> {
+        self.store().map(drop)
+    }
+
     /// Calls an operation. A store that failed to open is tried again by the next call.
     pub fn call(&mut self, name: &str, input: Value, meta: &CallMeta) -> Result<Value> {
         let operation = operation(self.product, name)?;
-        let engine = match &self.open {
-            Some(engine) => engine,
-            None => {
-                let home = Home::resolve(self.home.clone(), self.product.place)?;
-                self.open.insert((self.product.open)(&home)?)
-            }
+        self.store()?.call(operation.name, input, meta)
+    }
+
+    fn store(&mut self) -> Result<&Engine<E>> {
+        let store = match self.open.take() {
+            Some(store) => store,
+            None => (self.product.open)(&self.home()?)?,
         };
-        engine.call(operation.name, input, meta)
+        Ok(self.open.insert(store))
     }
 }
 

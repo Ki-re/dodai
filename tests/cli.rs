@@ -11,7 +11,7 @@ use std::io::Write as _;
 use std::process::Stdio;
 
 use dodai::testkit::TestHome;
-use dodai::testkit::process::collect;
+use dodai::testkit::process::{collect, finish};
 use serde_json::{Value, json};
 
 use common::{add, count, run, run_with_stdin, shelf};
@@ -25,7 +25,7 @@ fn describing_the_operations_opens_no_store() {
 
     let ops = run(&home, &["ops"]);
     assert_eq!(ops.exit, 0);
-    for (operation, kind) in registry.iter().zip(["W", "R", "W!", "W-", "R", "R"]) {
+    for (operation, kind) in registry.iter().zip(["W", "R", "W!", "W-", "R", "R", "W"]) {
         let line = ops
             .stdout
             .lines()
@@ -77,6 +77,7 @@ fn bad_arguments_name_the_field() {
         (&["item_add", "name=a", "name=b"], "name"),
         (&["item_add", "name"], "arguments"),
         (&["item_add", "--colour"], "arguments"),
+        (&["item_add", "name=a", "--force"], "arguments"),
         (
             &["item_add", "--json", "{}", "--json-file", "x"],
             "arguments",
@@ -252,7 +253,7 @@ fn flags_win_over_the_environment_and_the_later_flag_over_the_earlier() {
         if let Some(variable) = variable {
             command.env("SHELF_ACTOR", variable);
         }
-        dodai::testkit::process::finish(&mut command).json()["added_by"].take()
+        finish(&mut command).json()["added_by"].take()
     };
     let (a, b) = (&["--actor", "a"][..], &["--actor", "b"][..]);
     assert_eq!(actor(&[], &[], Some("env")), "env");

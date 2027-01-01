@@ -45,6 +45,7 @@ use std::{process::ExitCode, sync::LazyLock};
 
 use dodai::cli::{self, Product};
 use dodai::database::{Database, Schema};
+use dodai::files::Files;
 use dodai::home::{Home, Place};
 use dodai::op::{Idempotency, Op, OpKind, Operation, Registry};
 use dodai::{Engine, Result, Tx, idempotency, ids, validate};
@@ -118,6 +119,11 @@ fn open(home: &Home) -> Result<Engine<Env>> {
     Ok(Engine::new(database, Env, registry()))
 }
 
+/// The rules for a file of `--out`: not in the store, and how an unfinished one is named.
+fn files(home: Home) -> Files {
+    Files { home, database: "jot.db", temporary: ".jot-", stand_in: None }
+}
+
 static PRODUCT: Product<Env> = Product {
     name: "jot",
     version: "0.1.0",
@@ -128,6 +134,7 @@ static PRODUCT: Product<Env> = Product {
     guide: "Keep what the next session has to know with note_add.\n",
     registry,
     open,
+    files,
 };
 
 fn main() -> ExitCode {
@@ -142,6 +149,7 @@ jot ops                                        # the operations
 jot schema note_add                            # input and output of one
 jot note_add text="Ask about the lamp"         # one call, JSON on stdout
 jot note_add --json -                          # the input object from stdin
+jot note_add text="Dust it" --out note.json    # the result to a file
 jot batch                                      # one call per line of stdin
 jot mcp                                        # an MCP server on stdin and stdout
 jot guide                                      # how agents should use it

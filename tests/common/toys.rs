@@ -3,12 +3,14 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use dodai::database::{Database, Schema};
+use dodai::files::Files;
 use dodai::home::Home;
-use dodai::op::{Idempotency, Op, OpKind, Operation, Registry};
+use dodai::op::{Idempotency, Op, OpKind, Operation, Paths, Registry};
 use dodai::{CallMeta, Engine, Error, Result, Tx, idempotency, ids, text_enum, validate};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use schemars::JsonSchema;
@@ -58,6 +60,7 @@ pub const SHELF_SCHEMA: Schema = Schema {
 #[derive(Debug)]
 pub struct ShelfEnv {
     pub database: PathBuf,
+    pub files: Files,
     /// How often `item_add` was prepared.
     pub prepared: Cell<u32>,
     /// How often `item_add` ran.
@@ -75,12 +78,22 @@ pub fn open_shelf(home: &Home) -> Result<Engine<ShelfEnv>> {
     let database = Database::open(&path, &SHELF_SCHEMA)?;
     let env = ShelfEnv {
         database: path,
+        files: shelf_files(home.clone()),
         prepared: Cell::new(0),
         runs: Cell::new(0),
         fails: Cell::new(false),
         overtaken: Cell::new(None),
     };
     Ok(Engine::new(database, env, shelf_registry()))
+}
+
+pub fn shelf_files(home: Home) -> Files {
+    Files {
+        home,
+        database: "shelf.db",
+        temporary: ".shelf-",
+        stand_in: None,
+    }
 }
 
 pub fn shelf_registry() -> &'static Registry<ShelfEnv> {
@@ -92,6 +105,7 @@ pub fn shelf_registry() -> &'static Registry<ShelfEnv> {
             Operation::of::<ItemLend>(),
             Operation::of::<ItemCount>(),
             Operation::of::<IdDraw>(),
+            Operation::of::<ItemPack>(),
         ])
     });
     &REGISTRY
@@ -362,6 +376,40 @@ impl Op<ShelfEnv> for IdDraw {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ItemPackInput {
+    pub item_id: ItemId,
+    pub dest: String,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+/// Takes one of an item and writes a label for it to a file.
+pub struct ItemPack;
+
+impl Op<ShelfEnv> for ItemPack {
+    const NAME: &'static str = "item_pack";
+    const DESCRIPTION: &'static str = "Takes one of an item and writes its label to a file.";
+    const KIND: OpKind = WRITE;
+    const PATHS: Paths = Paths::Writes;
+    type Input = ItemPackInput;
+    type Output = Left;
+    type Prepared = ();
+
+    fn run(tx: &Tx<'_, ShelfEnv>, input: &ItemPackInput, (): ()) -> Result<Left> {
+        let item_id = input.item_id;
+        let left = ItemTake::run(tx, &ItemTakeInput { item_id, count: 1 }, ())?;
+        let files = &tx.env().files;
+        let (dest, overwrite) = (&input.dest, input.overwrite);
+        files.write_dest("dest", dest, "label.txt", overwrite, |file| {
+            file.write_all(b"label")
+                .map_err(|error| files.write_failed("dest", &error))
+        })?;
+        Ok(left)
+    }
+}
+
 // Diary
 
 const DIARY_TABLES: &str = "\
@@ -445,4 +493,5 @@ pub static SHELF: dodai::cli::Product<ShelfEnv> = dodai::cli::Product {
     guide: "Use item_add before item_take.\n",
     registry: shelf_registry,
     open: open_shelf,
+    files: shelf_files,
 };

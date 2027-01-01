@@ -96,6 +96,12 @@ pub struct OpArgs {
     /// Print this text field of the result instead of JSON
     #[arg(long, value_name = "FIELD")]
     pub raw: Option<String>,
+    /// Write the output to this file instead of stdout
+    #[arg(long, value_name = "FILE")]
+    pub out: Option<PathBuf>,
+    /// Let --out replace an existing file
+    #[arg(long, requires = "out")]
+    pub force: bool,
     /// Indent the JSON
     #[arg(long)]
     pub pretty: bool,
