@@ -129,7 +129,11 @@ impl Error {
             ErrorCode::IDEMPOTENCY_CONFLICT,
             "this idempotency_key was already used with a different input",
         )
-        .with_hint("Use a new idempotency_key for a new request.")
+        .with_hint(
+            "An earlier call with this key took effect. If this is a retry of it, do not send it \
+             again; read the current state instead. Only another request needs a new \
+             idempotency_key.",
+        )
     }
 
     /// The store stayed locked for too long.

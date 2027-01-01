@@ -145,6 +145,10 @@ fn a_key_belongs_to_one_request_of_one_operation() {
     add_with_key(&engine, "Saw", "k").unwrap();
     let error = add_with_key(&engine, "Axe", "k").unwrap_err();
     assert_eq!(error.code(), ErrorCode::IDEMPOTENCY_CONFLICT);
+    // After an upgrade that adds a field this can be a retry, so the hint warns of a second effect.
+    let hint = error.hint().unwrap();
+    assert!(hint.contains("took effect"), "{hint}");
+    assert!(hint.contains("read the current state"), "{hint}");
     assert_eq!(item_count(&engine), 1);
     // Another operation has its own keys.
     let id = add(&engine, "Nail", 5);
