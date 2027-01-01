@@ -489,9 +489,10 @@ fn property_names(schema: &Value) -> HashSet<String> {
 /// Because the hash covers the filled-in defaults, a retry across an upgrade that adds an input
 /// field is an `idempotency_conflict` by design.
 fn request_hash(input: &impl Serialize) -> Result<String> {
-    // `Value` keeps the keys of its objects sorted.
-    let canonical = to_json(input)?.to_string();
-    Ok(hex(&Sha256::digest(canonical)))
+    let mut canonical = to_json(input)?;
+    // `Value` sorts its keys only while no crate of the program turns on `preserve_order`.
+    canonical.sort_all_objects();
+    Ok(hex(&Sha256::digest(canonical.to_string())))
 }
 
 pub(crate) fn to_json(value: &impl Serialize) -> Result<Value> {

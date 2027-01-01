@@ -62,7 +62,8 @@ pub struct Error {
     code: ErrorCode,
     message: String,
     hint: Option<String>,
-    details: Map<String, Value>,
+    /// Boxed, because every result has room for an error.
+    details: Box<Map<String, Value>>,
     retryable: bool,
 }
 
@@ -73,7 +74,7 @@ impl Error {
             code,
             message: message.into(),
             hint: None,
-            details: Map::new(),
+            details: Box::default(),
             retryable: false,
         }
     }

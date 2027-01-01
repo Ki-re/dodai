@@ -19,6 +19,8 @@ For agents that build a product on Dodai, and for those that change Dodai. The
 ### Operations
 
 - `Input` has `#[serde(deny_unknown_fields)]`, so that a misspelled field is an error.
+- No `HashSet` in `Input`, but a `BTreeSet`: its order is another one each time, and a retry would count
+  as another request.
 - `Output` has to be readable from its own JSON, because a retry returns the stored answer. In
   tests, `testkit::unreadable` has to find nothing.
 - Doc comments on types and fields become the schema. Write them for the agent that calls: what

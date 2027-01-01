@@ -5,7 +5,7 @@
 #[path = "common/toys.rs"]
 mod toys;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Barrier;
 use std::thread;
 
@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use toys::{
-    IdDraw, IdDrawInput, ItemAdd, ItemAddInput, NoteInput, NoteWrite, ShelfEnv, add_with_key,
-    diary_registry, open_diary, open_shelf, shelf_registry,
+    IdDraw, IdDrawInput, ItemAdd, ItemAddInput, Kind, Left, NoteInput, NoteWrite, ShelfEnv,
+    add_with_key, diary_registry, open_diary, open_shelf, shelf_registry,
 };
 
 fn keyed(key: &str) -> CallMeta {
@@ -154,6 +154,73 @@ fn a_key_belongs_to_one_request_of_one_operation() {
     let id = add(&engine, "Nail", 5);
     let take = json!({"item_id": id, "count": 1});
     assert!(engine.call("item_take", take, &keyed("k")).is_ok());
+}
+
+/// Input with JSON of any form.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FormInput {
+    name: String,
+    kind: Option<Kind>,
+    count: u32,
+    labels: BTreeMap<String, u32>,
+    extra: Value,
+}
+
+struct FormKeep;
+
+impl Op<ShelfEnv> for FormKeep {
+    const NAME: &'static str = "form_keep";
+    const DESCRIPTION: &'static str = "";
+    const KIND: OpKind = OpKind::Write {
+        idempotency: Idempotency::Required,
+    };
+    type Input = FormInput;
+    type Output = Left;
+    type Prepared = ();
+
+    fn run(_: &Tx<'_, ShelfEnv>, _: &FormInput, (): ()) -> Result<Left> {
+        Ok(Left { left: 0 })
+    }
+}
+
+/// Stores remember these hashes. Both were computed by the program that this engine was copied
+/// from, in the last release with an engine of its own.
+#[test]
+fn a_key_of_an_older_store_is_replayed() {
+    let (_home, engine) = shelf();
+    let remember = |op: &str, hash: &str, response: Value| {
+        let row = [op, hash, &response.to_string()];
+        let insert = "INSERT INTO idempotency VALUES (?1, 'k', ?2, ?3, '')";
+        engine.database().connection().execute(insert, row).unwrap();
+    };
+    remember(
+        ItemAdd::NAME,
+        "62192237c64fc0a1d90aeb055c855e8f284b4ed6033a13c393b75ff4c670ee2f",
+        json!({
+            "item_id": "0193f1c0-0000-7000-8000-000000000001",
+            "name": "Saw Ω", "added_by": "", "prepared": 1,
+        }),
+    );
+    let input = json!({"name": "Saw Ω", "kind": "tool", "count": 2, "labels": {"b": 2, "a": 1}});
+    let reply = engine.call("item_add", input, &keyed("k")).unwrap();
+    assert_eq!(reply["replayed"], true);
+
+    remember(
+        FormKeep::NAME,
+        "4af1c91fb8dde5c44d045d6217096718c67a54470d133c423c454a41473bf36b",
+        json!({"left": 7}),
+    );
+    let input = FormInput {
+        name: "Saw".to_owned(),
+        kind: None,
+        count: 0,
+        labels: BTreeMap::new(),
+        extra: json!({"z": [{"y": 1, "x": 0.1}], "a": null}),
+    };
+    let reply = engine.run::<FormKeep>(input, &keyed("k")).unwrap();
+    assert!(reply.replayed);
+    assert_eq!(reply.output.left, 7);
 }
 
 #[test]
