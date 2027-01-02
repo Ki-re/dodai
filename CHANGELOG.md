@@ -9,6 +9,7 @@ Fixed:
 
 - The error for a field of an input without fields says "the input takes no fields", not
   "`*` takes no fields". `details.field` is still `*`.
+- A test now fails when two transactions would start their ids alike.
 
 ## 0.2.1
 

@@ -777,6 +777,22 @@ fn a_transaction_outside_an_operation_has_one_time_and_rising_ids() {
 }
 
 #[test]
+fn each_transaction_starts_its_ids_at_random() {
+    let (_home, engine) = shelf();
+    // The 12 bits after the version, where the counter of an id starts. Two transactions of one
+    // millisecond that start it alike would draw ids in the same order of the same range.
+    let starts: HashSet<String> = (0..64)
+        .map(|_| {
+            let scope = engine.begin(TransactionBehavior::Deferred, "").unwrap();
+            let id: ItemId = scope.tx().new_id();
+            id.to_string()[15..18].to_owned()
+        })
+        .collect();
+    // 64 draws of 11 random bits have far more than 32 values.
+    assert!(starts.len() > 32, "{starts:?}");
+}
+
+#[test]
 fn an_engine_can_move_to_another_thread() {
     fn is_send<T: Send>() {}
     is_send::<Engine<ShelfEnv>>();
