@@ -77,8 +77,6 @@ impl Files {
     /// `check_size` is the rule for its size in bytes; its first argument is `field`. It is a first
     /// check only. A file can grow, and some say 0 and have content, so limit what you read too,
     /// with `Read::take`.
-    ///
-    /// On Windows a hard link outside the home to a file of the database is not recognised.
     pub fn open_source(
         &self,
         field: &str,
@@ -231,13 +229,21 @@ impl Files {
     /// Whether this resolved path leads to a file of the store's database or to the place of one.
     fn is_database(&self, path: &Path) -> io::Result<bool> {
         let database = self.home.root().join(self.database);
+        // Once, and kept open while the others are compared with it.
+        #[cfg(windows)]
+        let found = identity(path);
         // The home can have a link to the database. SQLite then keeps the other files beside the
         // real one, or beside the link, depending on the system.
         for base in [place(&database)?, database] {
             for suffix in ["", "-wal", "-shm", "-journal"] {
                 let mut file = base.clone().into_os_string();
                 file.push(suffix);
-                if is_same_file(path, &place(Path::new(&file))?) {
+                let file = place(Path::new(&file))?;
+                #[cfg(windows)]
+                if found.is_some() && found == identity(&file) {
+                    return Ok(true);
+                }
+                if is_same_file(path, &file) {
                     return Ok(true);
                 }
             }
@@ -512,6 +518,15 @@ fn remove(path: &Path, is_ours: impl Fn(&Metadata) -> bool) {
 /// only if it is empty itself, or if it arrives between this check and the removal.
 fn is_claim(metadata: &Metadata) -> bool {
     metadata.is_file() && metadata.len() == 0
+}
+
+/// What tells a file apart on Windows, if it can be read, such as not of one that does not exist.
+/// Where a file system gives two files the same index, one is refused as the other: the safe side.
+///
+/// It opens the file, which unlike on Unix leaves SQLite's locks alone: they belong to its handles.
+#[cfg(windows)]
+fn identity(path: &Path) -> Option<same_file::Handle> {
+    retry_transient(|| same_file::Handle::from_path(path)).ok()
 }
 
 /// Whether two resolved paths are the same place, or on Unix lead to the same file: a hard link
@@ -904,6 +919,53 @@ mod tests {
             );
         }
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    // `\\localhost\C$` opens only for administrators. Elsewhere this test checks nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_home_with_a_share_name_is_protected_at_its_drive_letter() {
+        let (_dir, local, _) = setup();
+        let database = local.root().join("toy.db");
+        fs::write(&database, "x").unwrap();
+        let (drive, rest) = local.root().to_str().unwrap().split_once(r":\").unwrap();
+        let share = PathBuf::from(format!(r"\\localhost\{drive}$\{rest}"));
+        if fs::metadata(&share).is_err() {
+            eprintln!("skipped: the share of the drive cannot be opened");
+            return;
+        }
+        let shared = self::home(share);
+        let text = database.to_str().unwrap();
+        for error in [
+            files(&shared)
+                .open_source("path", text, |_, _| Ok(()))
+                .unwrap_err(),
+            write_out(&shared, &database, true, |_| panic!("called")).unwrap_err(),
+            write_out(&shared, &local.root().join("new"), false, |_| {
+                panic!("called")
+            })
+            .unwrap_err(),
+        ] {
+            assert_eq!(error.code(), ErrorCode::INVALID_INPUT, "{error}");
+        }
+        assert_eq!(fs::read_dir(local.root()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_hard_link_that_is_held_for_a_moment_is_still_refused() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let (_dir, home, folder) = setup();
+        fs::write(home.root().join("toy.db"), "x").unwrap();
+        let hard = folder.join("hard");
+        fs::hard_link(home.root().join("toy.db"), &hard).unwrap();
+        // Shared with nobody, as by a scanner.
+        let held = File::options().read(true).share_mode(0).open(&hard);
+        let held = held.unwrap();
+        let open = || files(&home).open_source("path", hard.to_str().unwrap(), |_, _| Ok(()));
+        let error = before_retry::call(move || drop(held), open).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::INVALID_INPUT, "{error}");
     }
 
     #[test]

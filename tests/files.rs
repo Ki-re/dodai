@@ -339,13 +339,19 @@ fn the_database_is_not_a_source() {
     paths.push(setup.home.path().join("sub").join("..").join("folder.db"));
     #[cfg(windows)]
     paths.push(PathBuf::from(text(&database).to_uppercase()));
-    #[cfg(unix)]
+    let mut hard_links = Vec::new();
     for (index, file) in files.iter().enumerate() {
-        let (soft, hard) = (format!("soft{index}"), format!("hard{index}"));
-        std::os::unix::fs::symlink(file, setup.path(&soft)).unwrap();
-        fs::hard_link(file, setup.path(&hard)).unwrap();
-        paths.extend([setup.path(&soft), setup.path(&hard)]);
+        let hard = setup.path(&format!("hard{index}"));
+        fs::hard_link(file, &hard).unwrap();
+        hard_links.push(hard);
+        #[cfg(unix)]
+        {
+            let soft = setup.path(&format!("soft{index}"));
+            std::os::unix::fs::symlink(file, &soft).unwrap();
+            paths.push(soft);
+        }
     }
+    paths.extend(hard_links.clone());
     for path in paths {
         assert!(path.exists(), "{path:?}");
         refused(setup.keep(text(&path)), "invalid_input", "path", &[&path]);
@@ -356,6 +362,28 @@ fn the_database_is_not_a_source() {
     }
     // Only the files of this store, and not by their name.
     setup.keep(text(&setup.file("folder.db", "mine"))).unwrap();
+
+    // Looking at the files disturbs neither a write that holds them nor what comes after it.
+    let scope = setup.engine.begin(TransactionBehavior::Immediate, "");
+    let scope = scope.unwrap();
+    let insert = "INSERT INTO papers (name, text) VALUES ('b.txt', 'later')";
+    scope.tx().conn().execute(insert, []).unwrap();
+    // The engine is busy with the scope, so the files are asked directly.
+    let files = setup.engine.env();
+    for hard in &hard_links {
+        let read = files.open_source("path", text(hard), |_, _| Ok(()));
+        refused(read, "invalid_input", "path", &[hard]);
+        let write = files.write_dest("dest", text(hard), "f", true, |_| panic!("called"));
+        refused(write, "invalid_input", "dest", &[hard]);
+    }
+    scope.commit().unwrap();
+    let dest = setup.path("after.txt");
+    let input = json!({"name": "b.txt", "dest": text(&dest)});
+    let other = open(&setup.home);
+    other
+        .call("paper_copy", input, &CallMeta::default())
+        .unwrap();
+    assert_eq!(fs::read_to_string(dest).unwrap(), "later");
 }
 
 #[test]

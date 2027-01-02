@@ -56,7 +56,7 @@ fn inputs() -> Vec<(&'static str, Value, &'static str, &'static str)> {
             "expected u32",
         ),
         ("item_get", json!({"item_id": SENT}), "item_id", "UUID"),
-        ("item_count", no_fields, "*", "takes no fields"),
+        ("item_count", no_fields, "*", "the input takes no fields"),
     ]
 }
 
