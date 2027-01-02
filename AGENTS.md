@@ -43,7 +43,8 @@ For agents that build a product on Dodai, and for those that change Dodai. The
 
 ### Files
 
-An operation with a path sets `PATHS` and uses `files::Files`, which the `Env` holds. Never open
+Every operation says with `PATHS` whether it takes a path, because a server relies on it. One that
+does uses `files::Files`, which the `Env` holds. Never open
 or create a path of the input in another way.
 
 - `open_source` in `prepare`, `write_dest` in `run`. An operation that writes a file has the
@@ -56,7 +57,6 @@ or create a path of the input in another way.
   no file came: `engine.call_in(&env, …)` with a copy of the `Env` whose `Files` has the
   `stand_in`. Without one the server would open the path that the caller named. The directory of the
   stand-in is private to the server, which opens the written file by its path after the call.
-
 - `Product::files` gives the same `Files` for a home, without a stand-in. `--out` uses it.
 
 ### Commands and a remote store

@@ -67,8 +67,9 @@ pub trait Op<E>: 'static {
     const DESCRIPTION: &'static str;
     /// Whether it changes the store.
     const KIND: OpKind;
-    /// Whether it takes a local path.
-    const PATHS: Paths = Paths::None;
+    /// Whether it takes a local path. There is no default, because a server would open the path of
+    /// its caller for an operation that forgot to say so.
+    const PATHS: Paths;
     /// Whether it reaches another machine or manages which ones are reached. Such an operation is
     /// not served over HTTP.
     const NETWORK: bool = false;

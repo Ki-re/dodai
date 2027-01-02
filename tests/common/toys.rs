@@ -147,6 +147,7 @@ impl Op<ShelfEnv> for ItemAdd {
     const NAME: &'static str = "item_add";
     const DESCRIPTION: &'static str = "Adds an item to the shelf. Names are unique.";
     const KIND: OpKind = WRITE;
+    const PATHS: Paths = Paths::None;
     type Input = ItemAddInput;
     type Output = ItemAddOutput;
     type Prepared = u32;
@@ -260,6 +261,7 @@ impl Op<ShelfEnv> for ItemGet {
     const NAME: &'static str = "item_get";
     const DESCRIPTION: &'static str = "Reads one item.";
     const KIND: OpKind = OpKind::Read;
+    const PATHS: Paths = Paths::None;
     type Input = ItemIdInput;
     type Output = Item;
     type Prepared = ();
@@ -290,6 +292,7 @@ impl Op<ShelfEnv> for ItemTake {
     const KIND: OpKind = OpKind::Write {
         idempotency: Idempotency::Required,
     };
+    const PATHS: Paths = Paths::None;
     type Input = ItemTakeInput;
     type Output = Left;
     type Prepared = ();
@@ -316,6 +319,7 @@ impl Op<ShelfEnv> for ItemLend {
     const KIND: OpKind = OpKind::Write {
         idempotency: Idempotency::Refused,
     };
+    const PATHS: Paths = Paths::None;
     type Input = ItemIdInput;
     type Output = Left;
     type Prepared = ();
@@ -345,6 +349,7 @@ impl Op<ShelfEnv> for ItemCount {
     const NAME: &'static str = "item_count";
     const DESCRIPTION: &'static str = "Counts the items.";
     const KIND: OpKind = OpKind::Read;
+    const PATHS: Paths = Paths::None;
     type Input = NoInput;
     type Output = Count;
     type Prepared = ();
@@ -375,6 +380,7 @@ impl Op<ShelfEnv> for IdDraw {
     const NAME: &'static str = "id_draw";
     const DESCRIPTION: &'static str = "Draws new ids.";
     const KIND: OpKind = OpKind::Read;
+    const PATHS: Paths = Paths::None;
     type Input = IdDrawInput;
     type Output = Ids;
     type Prepared = ();
@@ -472,6 +478,7 @@ impl Op<DiaryEnv> for NoteWrite {
     const NAME: &'static str = "note_write";
     const DESCRIPTION: &'static str = "Writes a note.";
     const KIND: OpKind = WRITE;
+    const PATHS: Paths = Paths::None;
     type Input = NoteInput;
     type Output = Note;
     type Prepared = ();

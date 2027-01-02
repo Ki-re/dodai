@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Barrier;
 use std::thread;
 
-use dodai::op::{Idempotency, Op, OpKind, Operation, Registry};
+use dodai::op::{Idempotency, Op, OpKind, Operation, Paths, Registry};
 use dodai::testkit::{TestHome, repeated_names, unreadable};
 use dodai::{CallMeta, Engine, ErrorCode, Result, Scope, Tx};
 use rusqlite::TransactionBehavior;
@@ -175,6 +175,7 @@ impl Op<ShelfEnv> for FormKeep {
     const KIND: OpKind = OpKind::Write {
         idempotency: Idempotency::Required,
     };
+    const PATHS: Paths = Paths::None;
     type Input = FormInput;
     type Output = Left;
     type Prepared = ();
@@ -445,6 +446,7 @@ impl Op<ShelfEnv> for Bad {
     const NAME: &'static str = "bad_get";
     const DESCRIPTION: &'static str = "";
     const KIND: OpKind = OpKind::Read;
+    const PATHS: Paths = Paths::None;
     type Input = IdDrawInput;
     type Output = BadOutput;
     type Prepared = ();
@@ -493,6 +495,7 @@ impl Op<ShelfEnv> for OddAdd {
     const KIND: OpKind = OpKind::Write {
         idempotency: Idempotency::Optional,
     };
+    const PATHS: Paths = Paths::None;
     type Input = OddInput;
     type Output = Odd;
     type Prepared = ();
@@ -508,6 +511,7 @@ impl Op<ShelfEnv> for OddGet {
     const NAME: &'static str = "odd_get";
     const DESCRIPTION: &'static str = "";
     const KIND: OpKind = OpKind::Read;
+    const PATHS: Paths = Paths::None;
     type Input = OddInput;
     type Output = Odd;
     type Prepared = ();
@@ -555,6 +559,7 @@ impl Op<ShelfEnv> for DeepAdd {
     const KIND: OpKind = OpKind::Write {
         idempotency: Idempotency::Required,
     };
+    const PATHS: Paths = Paths::None;
     type Input = Deep;
     type Output = DeepList;
     type Prepared = ();

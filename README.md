@@ -50,7 +50,7 @@ use dodai::cli::{self, Product};
 use dodai::database::{Database, Schema};
 use dodai::files::Files;
 use dodai::home::{Home, Place};
-use dodai::op::{Idempotency, Op, OpKind, Operation, Registry};
+use dodai::op::{Idempotency, Op, OpKind, Operation, Paths, Registry};
 use dodai::{Engine, Result, Tx, idempotency, ids, validate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -95,6 +95,7 @@ impl Op<Env> for NoteAdd {
     const NAME: &'static str = "note_add";
     const DESCRIPTION: &'static str = "Keep a note for later sessions.";
     const KIND: OpKind = OpKind::Write { idempotency: Idempotency::Optional };
+    const PATHS: Paths = Paths::None;
     type Input = NoteAddInput;
     type Output = NoteAddOutput;
     type Prepared = ();
