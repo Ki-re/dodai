@@ -169,6 +169,8 @@ fn bad_arguments_name_the_field() {
             &["item_add", "--json", "{}", "--json-file", "x"],
             "arguments",
         ),
+        (&["item_add", "--field-file", "name"], "arguments"),
+        (&["item_add", "name=a", "--field-file", "name=x"], "name"),
         (&["item_add", "--json", "{name: a}"], "json"),
         (&["item_add", "--json", "[1]"], "json"),
         (&[], "arguments"),
@@ -204,6 +206,39 @@ fn json_input_comes_from_an_argument_stdin_or_a_file() {
     }
     assert_eq!(count(home), 4);
     run(home, &["item_add", "--json-file", "no-such-file.json"]).error(1, "io");
+}
+
+#[test]
+fn a_field_takes_the_exact_text_of_a_file() {
+    let test = TestHome::new();
+    let home = test.path();
+    let file = home.join("name.txt");
+    let argument = |key: &str| format!("{key}={}", file.to_str().unwrap());
+    let (name, count_field) = (argument("name"), argument("count"));
+
+    // No type is guessed from the content, and `=` in it means nothing.
+    fs::write(&file, "1=@Ω").unwrap();
+    let added = run(home, &["item_add", "count=2", "--field-file", &name]).json();
+    assert_eq!(added["name"], "1=@Ω");
+    // It wins over the same field of the JSON input, as `key=value` does.
+    fs::write(&file, "File").unwrap();
+    let arguments = [
+        "item_add",
+        "--json",
+        r#"{"name": "no"}"#,
+        "--field-file",
+        &name,
+    ];
+    assert_eq!(run(home, &arguments).json()["name"], "File");
+
+    fs::write(&file, "2").unwrap();
+    let arguments = ["item_add", "name=a", "--field-file", &count_field];
+    let error = run(home, &arguments).error(2, "invalid_input");
+    assert_eq!(error["details"]["field"], "count");
+    fs::write(&file, b"\xff").unwrap();
+    run(home, &["item_add", "--field-file", &name]).error(1, "io");
+    run(home, &["item_add", "--field-file", "name=no-such-file"]).error(1, "io");
+    assert_eq!(count(home), 2);
 }
 
 #[test]

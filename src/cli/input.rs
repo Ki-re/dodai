@@ -1,4 +1,4 @@
-//! The input of an operation from `--json`, `--json-file`, stdin and `key=value`.
+//! The input of an operation from `--json`, `--json-file`, stdin, `key=value` and `--field-file`.
 
 use std::collections::BTreeSet;
 use std::io::{self, Read};
@@ -9,7 +9,7 @@ use super::args::OpArgs;
 use crate::error::{Error, Result};
 use crate::op::Operation;
 
-/// The JSON input with the `key=value` arguments merged over it.
+/// The JSON input with the `key=value` and `--field-file` arguments merged over it.
 pub fn read<E>(args: &OpArgs, program: &str, operation: &Operation<E>) -> Result<Value> {
     let mut input = json_input(args)?;
     let mut given = BTreeSet::new();
@@ -31,6 +31,27 @@ pub fn read<E>(args: &OpArgs, program: &str, operation: &Operation<E>) -> Result
             ));
         }
         input.insert(key.to_owned(), value(program, operation, key, text)?);
+    }
+    for argument in &args.field_file {
+        let Some((key, path)) = argument.split_once('=') else {
+            return Err(
+                Error::invalid_input("arguments", "a --field-file is not key=file")
+                    .with_hint("Write --field-file key=file, such as --field-file text=notes.txt."),
+            );
+        };
+        if !given.insert(key) {
+            return Err(Error::invalid_input(
+                known(operation, key),
+                "a field is given more than once",
+            ));
+        }
+        // Every byte of it, so that the text has the hash of the file.
+        let text = std::fs::read_to_string(path).map_err(|error| {
+            Error::io(format!("cannot read the file of --field-file: {error}"))
+                .with_hint("Pass --field-file a readable UTF-8 file.")
+        })?;
+        // As text, whatever the field takes: the registry refuses it for another type.
+        input.insert(key.to_owned(), text.into());
     }
     Ok(Value::Object(input))
 }

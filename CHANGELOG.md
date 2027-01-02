@@ -3,7 +3,11 @@
 Products pin a tag. Until 1.0 a breaking change raises the second number; what a product has
 to change is marked **Breaking**.
 
-## Unreleased
+## 0.2.2
+
+Added:
+
+- `--field-file key=file` gives a text field the exact content of a file.
 
 Fixed:
 
