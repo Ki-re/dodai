@@ -8,6 +8,7 @@ mod toys;
 
 use std::fs;
 use std::io::Write as _;
+use std::path::Path;
 use std::process::Stdio;
 
 use dodai::cli::{Product, ProductCommand, clap};
@@ -240,6 +241,29 @@ fn a_repeated_call_with_the_same_key_is_replayed() {
     assert_eq!(count(home), 1);
 }
 
+/// The error of a call that reads its input from stdin and whose stdout nobody reads.
+fn lose_result(home: &Path, arguments: &[&str]) -> Value {
+    let mut child = shelf(home)
+        .args(arguments)
+        .args(["--json", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // It waits for its input, so nobody reads its stdout any more when it writes.
+    drop(child.stdout.take());
+    child.stdin.take().unwrap().write_all(b"{}").unwrap();
+    collect(child).error(1, "io")
+}
+
+#[test]
+fn a_lost_result_of_a_read_has_no_effect_to_report() {
+    let test = TestHome::new();
+    let error = lose_result(test.path(), &["item_count"]);
+    assert_eq!(error.get("hint"), None, "{error}");
+}
+
 #[test]
 fn a_lost_result_is_got_again_with_the_key_only() {
     let test = TestHome::new();
@@ -251,18 +275,7 @@ fn a_lost_result_is_got_again_with_the_key_only() {
         ("name=field", &field[..], "same idempotency_key"),
         ("name=none", &[], "do not repeat it"),
     ] {
-        let mut command = shelf(home);
-        command.args(["item_add", "--json", "-", name]).args(key);
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        // It waits for its input, so nobody reads its stdout any more when it writes.
-        drop(child.stdout.take());
-        child.stdin.take().unwrap().write_all(b"{}").unwrap();
-        let error = collect(child).error(1, "io");
+        let error = lose_result(home, &[&["item_add", name], key].concat());
         let hint = error["hint"].as_str().unwrap();
         assert!(hint.contains("did take effect"), "{hint}");
         assert!(hint.contains(hinted), "{hint}");
