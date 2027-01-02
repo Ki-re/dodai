@@ -27,6 +27,10 @@ thiserror = "2.0.24"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 uuid = { version = "1.30", features = ["v7"] }
 
+# The identity of a file, which `std` does not give on Windows without `unsafe`.
+[target.'cfg(windows)'.dependencies]
+same-file = "1.0.6"
+
 [dev-dependencies]
 proptest = "1.12"
 # A crate of a product can turn this on for all. Tests run with it, because without it the maps are

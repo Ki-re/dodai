@@ -77,8 +77,6 @@ impl Files {
     /// `check_size` is the rule for its size in bytes; its first argument is `field`. It is a first
     /// check only. A file can grow, and some say 0 and have content, so limit what you read too,
     /// with `Read::take`.
-    ///
-    /// On Windows a hard link outside the home to a file of the database is not recognised.
     pub fn open_source(
         &self,
         field: &str,
@@ -514,8 +512,11 @@ fn is_claim(metadata: &Metadata) -> bool {
     metadata.is_file() && metadata.len() == 0
 }
 
-/// Whether two resolved paths are the same place, or on Unix lead to the same file: a hard link
-/// and a second mount do not show in the path.
+/// Whether two resolved paths are the same place or lead to the same file: a hard link, a second
+/// mount and the share name of a directory do not show in the path.
+///
+/// Where the identity of a file cannot be read, such as of one that does not exist, only the paths
+/// are compared.
 fn is_same_file(path: &Path, other: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -527,6 +528,11 @@ fn is_same_file(path: &Path, other: &Path) -> bool {
         {
             return true;
         }
+    }
+    // Opens both, which unlike on Unix leaves SQLite's locks alone: they belong to its handles.
+    #[cfg(windows)]
+    if same_file::is_same_file(path, other).unwrap_or(false) {
+        return true;
     }
     folded(path) == folded(other)
 }
@@ -904,6 +910,36 @@ mod tests {
             );
         }
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    // `\\localhost\C$` opens only for administrators. Elsewhere this test checks nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_home_with_a_share_name_is_protected_at_its_drive_letter() {
+        let (_dir, local, _) = setup();
+        let database = local.root().join("toy.db");
+        fs::write(&database, "x").unwrap();
+        let (drive, rest) = local.root().to_str().unwrap().split_once(r":\").unwrap();
+        let share = PathBuf::from(format!(r"\\localhost\{drive}$\{rest}"));
+        if fs::metadata(&share).is_err() {
+            eprintln!("skipped: the share of the drive cannot be opened");
+            return;
+        }
+        let shared = self::home(share);
+        let text = database.to_str().unwrap();
+        for error in [
+            files(&shared)
+                .open_source("path", text, |_, _| Ok(()))
+                .unwrap_err(),
+            write_out(&shared, &database, true, |_| panic!("called")).unwrap_err(),
+            write_out(&shared, &local.root().join("new"), false, |_| {
+                panic!("called")
+            })
+            .unwrap_err(),
+        ] {
+            assert_eq!(error.code(), ErrorCode::INVALID_INPUT, "{error}");
+        }
+        assert_eq!(fs::read_dir(local.root()).unwrap().count(), 1);
     }
 
     #[test]
