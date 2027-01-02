@@ -1,6 +1,7 @@
 //! Support for tests: temporary directories and checks of the operations of a product.
 
 use std::collections::HashSet;
+use std::hash::Hash;
 use std::path::Path;
 
 use schemars::JsonSchema;
@@ -62,9 +63,19 @@ pub fn unreadable<T: JsonSchema>() -> Vec<String> {
 
 /// The names that more than one operation has. Only the first of them can be called.
 pub fn repeated_names<E>(registry: &Registry<E>) -> Vec<&'static str> {
+    repeated(registry.iter().map(|operation| operation.name))
+}
+
+/// The words of the command line that stand for more than one thing: a built-in command, a command
+/// of the product or an operation. Only one of them can be used.
+#[cfg(feature = "cli")]
+pub fn repeated_words<E>(product: &crate::cli::Product<E>) -> Vec<String> {
+    repeated(crate::cli::args::words(product).into_iter())
+}
+
+fn repeated<T: Clone + Eq + Hash>(names: impl Iterator<Item = T>) -> Vec<T> {
     let mut seen = HashSet::new();
-    let names = registry.iter().map(|operation| operation.name);
-    names.filter(|name| !seen.insert(*name)).collect()
+    names.filter(|name| !seen.insert(name.clone())).collect()
 }
 
 /// Everything `read` requires, `written` must require at the same place.

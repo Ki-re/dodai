@@ -7,6 +7,11 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
+#[cfg(feature = "cli")]
+use dodai::cli::{
+    ProductCommand,
+    clap::{self, Args},
+};
 use dodai::database::{Database, Schema};
 use dodai::files::Files;
 use dodai::home::Home;
@@ -15,6 +20,8 @@ use dodai::{CallMeta, Engine, Error, Result, Tx, idempotency, ids, text_enum, va
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "cli")]
+use serde_json::json;
 
 ids! {
     /// Identifies an item.
@@ -494,4 +501,33 @@ pub static SHELF: dodai::cli::Product<ShelfEnv> = dodai::cli::Product {
     registry: shelf_registry,
     open: open_shelf,
     files: shelf_files,
+    commands: &[WHERE],
 };
+
+/// `shelf where`, a command that is no operation.
+#[cfg(feature = "cli")]
+pub const WHERE: ProductCommand = ProductCommand {
+    command: || WhereArgs::augment_args(clap::Command::new("where")),
+    run: |matches, home| {
+        let home = Home::resolve(home, SHELF_PLACE)?;
+        let place = json!({
+            "home": home.root(),
+            "port": matches.get_one::<u16>("port"),
+            "actor": matches.get_one::<String>("actor"),
+        });
+        if !home.root().exists() {
+            return Err(Error::io("there is no store"));
+        }
+        println!("{place}");
+        Ok(())
+    },
+};
+
+/// Print where the store is
+#[cfg(feature = "cli")]
+#[derive(Debug, clap::Args)]
+struct WhereArgs {
+    /// A number to print with it
+    #[arg(long, default_value_t = 7)]
+    port: u16,
+}

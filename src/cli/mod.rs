@@ -1,6 +1,6 @@
 //! The command line, batch mode and MCP server over the operations of a product.
 
-mod args;
+pub(crate) mod args;
 mod batch;
 mod input;
 mod mcp;
@@ -9,8 +9,10 @@ mod session;
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
+pub use clap;
 use serde_json::json;
 
 use crate::engine::Engine;
@@ -46,6 +48,21 @@ pub struct Product<E: 'static> {
     pub open: fn(&Home) -> Result<Engine<E>>,
     /// The rules for the file of `--out` beside the store in a directory. Opens nothing.
     pub files: fn(Home) -> Files,
+    /// Commands that are no operations, such as one that serves the store.
+    pub commands: &'static [ProductCommand],
+}
+
+/// A command that a product adds to the built-in ones.
+///
+/// Its name has to be a new word: a built-in command of the same name wins, and the command wins
+/// over an operation. `testkit::repeated_words` finds such a name.
+#[derive(Debug)]
+pub struct ProductCommand {
+    /// Its name, help and arguments. `--home` and `--actor` are added.
+    pub command: fn() -> clap::Command,
+    /// Runs it with its arguments and the value of `--home`, which is for `Home::resolve`. An error
+    /// is printed like that of an operation.
+    pub run: fn(&clap::ArgMatches, Option<PathBuf>) -> Result<()>,
 }
 
 /// Runs the command line of the product with the arguments of this process.
@@ -61,10 +78,17 @@ pub fn main<E>(product: &'static Product<E>) -> ExitCode {
 }
 
 fn run<E>(product: &'static Product<E>) -> Result<()> {
-    let command = args::command(product);
-    let Some(Cli { global, command }) = args::parse(command, std::env::args_os())? else {
+    let Some(matches) = args::parse(args::command(product), std::env::args_os())? else {
         return Ok(());
     };
+    // Before `Cli` reads them, which takes every word it does not know for an operation.
+    if let Some((name, arguments)) = matches.subcommand()
+        && let Some((_, further)) =
+            args::product_commands(product).find(|(command, _)| command.get_name() == name)
+    {
+        return (further.run)(arguments, args::read::<Global>(&matches)?.home);
+    }
+    let Cli { global, command } = args::read(&matches)?;
     let done = match command {
         Command::Op(argv) => return call(product, global, argv),
         Command::Ops => print(&operation_list((product.registry)())),
@@ -102,9 +126,10 @@ fn call<E>(product: &'static Product<E>, outer: Global, argv: Vec<OsString>) -> 
     let name = argv.next().unwrap_or_default();
     let operation = session::operation(product, &name.to_string_lossy())?;
     let command = args::op_command(product, operation);
-    let Some(args) = args::parse::<OpArgs>(command, argv)? else {
+    let Some(matches) = args::parse(command, argv)? else {
         return Ok(());
     };
+    let args: OpArgs = args::read(&matches)?;
     if let Some(field) = &args.raw {
         output::check_raw(&operation.output_schema, field)?;
     }

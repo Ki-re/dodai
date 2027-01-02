@@ -135,6 +135,7 @@ static PRODUCT: Product<Env> = Product {
     registry,
     open,
     files,
+    commands: &[],
 };
 
 fn main() -> ExitCode {

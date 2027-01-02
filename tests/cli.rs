@@ -10,13 +10,14 @@ use std::fs;
 use std::io::Write as _;
 use std::process::Stdio;
 
+use dodai::cli::{Product, ProductCommand, clap};
 use dodai::op::Paths;
-use dodai::testkit::TestHome;
 use dodai::testkit::process::{collect, finish};
+use dodai::testkit::{TestHome, repeated_words};
 use serde_json::{Value, json};
 
 use common::{add, count, run, run_with_stdin, shelf};
-use toys::shelf_registry;
+use toys::{SHELF, WHERE, shelf_registry};
 
 #[test]
 fn describing_the_operations_opens_no_store() {
@@ -55,6 +56,67 @@ fn describing_the_operations_opens_no_store() {
     assert!(help.stdout.contains("SHELF_HOME"));
     assert_eq!(run(&home, &["--version"]).stdout, "shelf 1.2.3\n");
     assert!(!home.exists());
+}
+
+#[test]
+fn a_command_of_the_product_gets_its_arguments_and_the_home() {
+    let test = TestHome::new();
+    let home = test.path();
+    let other = TestHome::new();
+    let path = other.path().to_str().unwrap();
+    let plain = json!({"home": home, "port": 7, "actor": null});
+    assert_eq!(run(home, &["where"]).json(), plain);
+    let given = json!({"home": path, "port": 9, "actor": "b"});
+    for arguments in [
+        &["where", "--port", "9", "--actor", "b", "--home", path][..],
+        &["--home", path, "--actor", "b", "where", "--port", "9"],
+        &[
+            "--actor", "a", "where", "--home", path, "--actor", "b", "--port=9",
+        ],
+    ] {
+        assert_eq!(run(home, arguments).json(), given, "{arguments:?}");
+    }
+    // It opens no store unless it does so itself.
+    assert_eq!(fs::read_dir(home).unwrap().count(), 0);
+
+    let error = run(home, &["where", "--port", "many"]).error(2, "invalid_input");
+    assert_eq!(error["details"]["field"], "arguments");
+    let none = home.join("none");
+    run(&none, &["where"]).error(1, "io");
+
+    assert!(
+        run(home, &["--help"])
+            .stdout
+            .contains("Print where the store is")
+    );
+    let help = run(home, &["where", "--help"]);
+    assert_eq!((help.exit, help.stderr.as_str()), (0, ""));
+    for flag in ["--port <PORT>", "--home <DIR>", "--actor <NAME>"] {
+        assert!(help.stdout.contains(flag), "{help:?}");
+    }
+}
+
+#[test]
+fn a_word_for_two_things_is_found() {
+    const fn named(command: fn() -> clap::Command) -> ProductCommand {
+        ProductCommand { command, ..WHERE }
+    }
+    assert!(repeated_words(&SHELF).is_empty());
+    static COMMANDS: [ProductCommand; 6] = [
+        WHERE,
+        named(|| clap::Command::new("ops")),
+        named(|| clap::Command::new("help")),
+        named(|| clap::Command::new("item_add")),
+        named(|| clap::Command::new("new").alias("batch")),
+        WHERE,
+    ];
+    let product = Product {
+        commands: &COMMANDS,
+        ..SHELF
+    };
+    let mut repeated = repeated_words(&product);
+    repeated.sort();
+    assert_eq!(repeated, ["batch", "help", "item_add", "ops", "where"]);
 }
 
 #[test]
