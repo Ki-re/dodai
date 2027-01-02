@@ -535,6 +535,61 @@ fn an_output_that_cannot_be_written_or_remembered_changes_nothing() {
     }
 }
 
+/// Adds an item and returns what it got one level deeper in an item of a list.
+struct DeepAdd;
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Deep {
+    extra: Value,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct DeepList {
+    items: Vec<Deep>,
+}
+
+impl Op<ShelfEnv> for DeepAdd {
+    const NAME: &'static str = "deep_add";
+    const DESCRIPTION: &'static str = "";
+    const KIND: OpKind = OpKind::Write {
+        idempotency: Idempotency::Required,
+    };
+    type Input = Deep;
+    type Output = DeepList;
+    type Prepared = ();
+
+    fn run(tx: &Tx<'_, ShelfEnv>, input: &Deep, (): ()) -> Result<DeepList> {
+        tx.conn().execute(
+            "INSERT INTO items VALUES ('deep', 'deep', 'book', 0, '')",
+            [],
+        )?;
+        let extra = input.extra.clone();
+        Ok(DeepList {
+            items: vec![Deep { extra }],
+        })
+    }
+}
+
+#[test]
+fn a_result_too_deep_for_a_retry_changes_nothing() {
+    let (_home, engine) = shelf();
+    let add = |levels: usize| {
+        let extra = (0..levels).fold(json!(1), |inner, _| json!([inner]));
+        // The input itself can be read from text.
+        let text = json!({"extra": extra}).to_string();
+        let input = serde_json::from_str(&text).unwrap();
+        engine.run::<DeepAdd>(input, &keyed("k"))
+    };
+    let error = add(125).map(drop).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::INVALID_INPUT, "{error}");
+    assert_eq!(error.details()["field"], "input");
+    assert_eq!(item_count(&engine), 0);
+    // The key is free again, and the deepest result that fits can be got twice.
+    assert!(!add(124).unwrap().replayed);
+    assert!(add(124).unwrap().replayed);
+}
+
 #[test]
 fn a_read_changes_nothing() {
     let (_home, engine) = shelf();

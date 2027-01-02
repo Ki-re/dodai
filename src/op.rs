@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use rusqlite::{Connection, TransactionBehavior};
 use schemars::JsonSchema;
 use schemars::generate::{Contract, SchemaSettings};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize as _, Serialize};
 use serde_json::{Map, Value, json};
 use serde_path_to_error::Segment;
 use sha2::{Digest, Sha256};
@@ -357,8 +357,8 @@ pub(crate) fn invoke<E, O: Op<E>>(
         // An output that cannot be written or read back has to fail while nothing counts yet.
         let response = to_json(&output)?;
         if let Some(Request { key, hash }) = &request {
-            O::Output::deserialize(&response)
-                .map_err(|_| Error::internal("the result could not be read back for a retry"))?;
+            let response = response.to_string();
+            check_remembered::<O::Output>(O::NAME, &response)?;
             idempotency::store(&tx, O::NAME, key, hash, &response)?;
         }
         transaction.commit()?;
@@ -367,6 +367,25 @@ pub(crate) fn invoke<E, O: Op<E>>(
         output,
         replayed: false,
     })
+}
+
+/// Fails when a retry could not read this response. A retry reads the text, which unlike a `Value`
+/// has a limit to its depth.
+fn check_remembered<T: DeserializeOwned>(op: &str, response: &str) -> Result<()> {
+    let response: Value = serde_json::from_str(response).map_err(|_| {
+        Error::invalid_input(
+            "input",
+            "the result is nested too deeply to be remembered for a retry; nothing was changed",
+        )
+        .with_hint("Send an input that is nested less deeply.")
+    })?;
+    serde_json::from_value::<T>(response)
+        .map(drop)
+        .map_err(|_| {
+            Error::internal(format!(
+                "the result of `{op}` could not be read back for a retry; nothing was changed"
+            ))
+        })
 }
 
 /// The remembered reply to a request, read in a transaction of its own.
