@@ -49,10 +49,13 @@ or create a path of the input in another way.
 - `open_source` in `prepare`, `write_dest` in `run`. An operation that writes a file has the
   input field `overwrite`. The `write` of `write_dest` maps its errors with `write_failed`.
 - Its errors name the field, not the path or the file. Errors about the content do the same.
+- `check_size` is only a first check, because a file can grow or say a wrong size. Limit what you
+  read from it too, with `Read::take`.
 - `filename` is a name that is safe on every system. If it was sent or stored, clean it first.
 - A server gives every call of an operation with a path a stand-in, a file of its own, also when
   no file came: `engine.call_in(&env, …)` with a copy of the `Env` whose `Files` has the
-  `stand_in`. Without one the server would open the path that the caller named.
+  `stand_in`. Without one the server would open the path that the caller named. The directory of the
+  stand-in is private to the server, which opens the written file by its path after the call.
 
 - `Product::files` gives the same `Files` for a home, without a stand-in. `--out` uses it.
 
@@ -73,7 +76,7 @@ or create a path of the input in another way.
 
 `Engine::begin` gives a `Scope`: `scope.tx()` is what an operation gets, and `scope.commit()` keeps
 what was written. Use it for a read that is no operation and to set up tests, not to go around an
-operation.
+operation. An immediate one holds the write lock until it ends, so do no slow work in it.
 
 ### Which idempotency
 
