@@ -1,5 +1,6 @@
 //! Shared SQLite database open protocol, migrations and transactions.
 
+use std::collections::BTreeSet;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
@@ -25,7 +26,11 @@ pub struct Schema {
     /// The `PRAGMA application_id` of the file, set with the version.
     pub application_id: i32,
     /// SQL scripts taking the schema from version `index` to `index + 1`. They run with
-    /// `foreign_keys` off, so that one can rebuild a table; the references are checked at the end.
+    /// `foreign_keys` off, so that one can rebuild a table. So `ON DELETE` and `ON UPDATE` do
+    /// nothing in them: a script deletes or changes the referring rows itself.
+    ///
+    /// At the end every reference is checked. A store with a broken one is refused and stays as it
+    /// was, even when it was broken before. The version that wrote the store still opens it.
     pub migrations: &'static [&'static str],
 }
 
@@ -132,17 +137,20 @@ fn migrate(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
         for migration in schema.migrations.iter().skip(version) {
             transaction.execute_batch(migration)?;
         }
-        if transaction
+        let tables = transaction
             .prepare("PRAGMA foreign_key_check")?
-            .exists([])?
-        {
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<BTreeSet<String>>>()?;
+        if !tables.is_empty() {
             return Err(Error::store(
                 "broken_references",
-                "the store cannot be upgraded, because rows would refer to missing ones; nothing was \
-                 changed",
+                "the store cannot be upgraded, because rows refer to missing ones, maybe since before \
+                 the upgrade; nothing was changed",
             )
+            .with_detail("tables", tables)
             .with_hint(format!(
-                "Go on with the version of {} that wrote the store, and report this.",
+                "Go on with the version of {} that wrote the store. The rows are in the tables of \
+                 the details.",
                 schema.product
             )));
         }
@@ -185,8 +193,9 @@ fn check_owner(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
     Ok(())
 }
 
-/// Creates the file closed to other users, whatever its directory allows, and closes one that is
-/// there but empty. SQLite gives the files beside it the same permissions.
+/// Creates the file with mode 0600, whatever its directory allows. For one that is there but empty
+/// it tries to set that mode, and goes on when it cannot, as for the file of another user. SQLite
+/// gives the files beside it the same permissions.
 #[cfg(unix)]
 fn create_private(path: &Path) -> Result<()> {
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -203,7 +212,7 @@ fn create_private(path: &Path) -> Result<()> {
         Err(_) => {
             // Looked at by its path: closing a handle would drop the locks that this process has.
             if std::fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() == 0) {
-                // Fails for the file of another user and where files have no permissions.
+                // A file system without permissions must not stop the store from opening.
                 let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
             }
             Ok(())
@@ -300,7 +309,7 @@ fn cause(error: &rusqlite::Error) -> String {
     use rusqlite::Error as Sql;
 
     match error {
-        // These name the constraint and its columns.
+        // These name the constraint and its columns. Of a `RAISE` it is the text of the product.
         Sql::SqliteFailure(failure, Some(message))
             if failure.code == ffi::ErrorCode::ConstraintViolation =>
         {

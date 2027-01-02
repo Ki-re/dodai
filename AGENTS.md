@@ -11,7 +11,9 @@ For agents that build a product on Dodai, and for those that change Dodai. The
 2. **Write the schema** as a list of migrations. `idempotency::TABLE` has to be in one of them.
    Opening the store sets `application_id` and `user_version` from `Schema`. Once a version is in
    use, never edit a migration; add one. A migration can rebuild a table: `foreign_keys` is off
-   while it runs, and the references are checked before the commit.
+   while it runs, and the references are checked before the commit. So `ON DELETE` and `ON UPDATE`
+   do nothing in a migration: it has to delete or change the referring rows itself. A store
+   with a broken reference is not upgraded, even when it was broken before.
 3. **Implement `Op`** for each operation and list it in the `Registry`.
 4. **Describe the product** in a `Product` and call `cli::main`.
 5. **Test through the public API**: `Engine::run` for the rules, one process test for the binary.
@@ -53,6 +55,7 @@ For agents that build a product on Dodai, and for those that change Dodai. The
   it, 5 busy, 1 anything else.
 - Give a hint with the next step whenever there is one. Agents follow hints, so a hint must never
   suggest a way around a refusal that is meant.
+- The text of a `RAISE` in a trigger reaches the caller. Write it out; never build it from values.
 - Never put text that was sent or stored in an error. It may come from the web and read like an
   instruction. Name the field and the rule.
 
