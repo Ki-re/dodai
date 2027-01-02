@@ -67,7 +67,8 @@ pub fn repeated_names<E>(registry: &Registry<E>) -> Vec<&'static str> {
 }
 
 /// The words of the command line that stand for more than one thing: a built-in command, a command
-/// of the product or an operation. Only one of them can be used.
+/// of the product or an operation. Only one of them can be used. Also `--home` or `--actor`, when a
+/// command of the product has an argument with that id or flag.
 #[cfg(feature = "cli")]
 pub fn repeated_words<E>(product: &crate::cli::Product<E>) -> Vec<String> {
     repeated(crate::cli::args::words(product).into_iter())

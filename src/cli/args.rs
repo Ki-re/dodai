@@ -147,10 +147,31 @@ fn built_in_names() -> Vec<String> {
 #[cfg(feature = "testkit")]
 pub(crate) fn words<E>(product: &Product<E>) -> Vec<String> {
     let mut words = built_in_names();
+    let root = Cli::command();
+    let added: Vec<_> = root
+        .get_arguments()
+        .map(|arg| arg.get_id().as_str())
+        .collect();
+    words.extend(added.iter().map(|name| format!("--{name}")));
     for further in product.commands {
         let command = (further.command)();
         words.push(command.get_name().to_owned());
         words.extend(command.get_all_aliases().map(str::to_owned));
+        // The flags are added to its own subcommands too.
+        let mut rest = vec![&command];
+        while let Some(command) = rest.pop() {
+            for arg in command.get_arguments() {
+                let flags = arg.get_long_and_visible_aliases().unwrap_or_default();
+                let is_taken = |name: &&&str| arg.get_id() == **name || flags.contains(*name);
+                words.extend(
+                    added
+                        .iter()
+                        .filter(is_taken)
+                        .map(|name| format!("--{name}")),
+                );
+            }
+            rest.extend(command.get_subcommands());
+        }
     }
     let operations = (product.registry)().iter();
     words.extend(operations.map(|operation| operation.name.to_owned()));

@@ -123,6 +123,21 @@ fn a_word_for_two_things_is_found() {
     let mut repeated = repeated_words(&product);
     repeated.sort();
     assert_eq!(repeated, ["batch", "help", "item_add", "ops", "where"]);
+
+    // An argument in the place of one that is added to every command, by its id and by its flag.
+    static ARGUMENTS: [ProductCommand; 2] = [
+        named(|| clap::Command::new("a").arg(clap::Arg::new("home").long("place"))),
+        named(|| {
+            let actor = clap::Arg::new("name").long("actor");
+            clap::Command::new("b").subcommand(clap::Command::new("c").arg(actor))
+        }),
+    ];
+    let product = Product {
+        commands: &ARGUMENTS,
+        remote: None,
+        ..SHELF
+    };
+    assert_eq!(repeated_words(&product), ["--home", "--actor"]);
 }
 
 #[test]

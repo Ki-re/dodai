@@ -83,10 +83,12 @@ pub trait Calls<E> {
 /// A command that a product adds to the built-in ones.
 ///
 /// Its name has to be a new word: a built-in command of the same name wins, and the command wins
-/// over an operation. `testkit::repeated_words` finds such a name.
+/// over an operation. `testkit::repeated_words` finds such a name, and an argument of its own that
+/// takes the place of `--home` or `--actor`.
 #[derive(Debug)]
 pub struct ProductCommand {
-    /// Its name, help and arguments. `--home` and `--actor` are added.
+    /// Its name, help and arguments. `--home` and `--actor` are added, so none of its
+    /// own arguments has `home` or `actor` as its id or flag.
     pub command: fn() -> clap::Command,
     /// Runs it with its arguments and the value of `--home`, which is for `Home::resolve`. An error
     /// is printed like that of an operation.
