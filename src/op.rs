@@ -484,8 +484,15 @@ fn parse_input<T: DeserializeOwned + JsonSchema>(fields: Map<String, Value>) -> 
         // the name that was sent.
         let takes_none =
             message.starts_with("unknown field") && message.ends_with(", there are no fields");
+        if takes_none {
+            // The last part of the path stands for what was sent.
+            let holder = field.rsplit_once('.').map_or_else(
+                || "the input".to_owned(),
+                |(parent, _)| format!("`{parent}`"),
+            );
+            return Error::invalid_input(&field, format!("{holder} takes no fields"));
+        }
         let what = match (missing, message.rsplit_once(", expected ")) {
-            _ if takes_none => "takes no fields".to_owned(),
             (Some(_), _) => "is missing".to_owned(),
             (_, Some((got, expected))) if got.starts_with("unknown field") => {
                 format!("is not a known field; expected {expected}")
@@ -534,4 +541,37 @@ fn request_hash(input: &impl Serialize) -> Result<String> {
 pub(crate) fn to_json(value: &impl Serialize) -> Result<Value> {
     serde_json::to_value(value)
         .map_err(|error| Error::internal(format!("cannot write a value as JSON: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[derive(Debug, serde::Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct Nothing {}
+
+    #[derive(Debug, serde::Deserialize, JsonSchema)]
+    struct Outer {
+        #[expect(dead_code)]
+        inner: Nothing,
+    }
+
+    #[test]
+    fn what_takes_no_fields_is_named_without_the_placeholder() {
+        fn message<T: DeserializeOwned + JsonSchema + std::fmt::Debug>(fields: Value) -> String {
+            let fields = fields.as_object().cloned().unwrap_or_default();
+            parse_input::<T>(fields).unwrap_err().message().to_owned()
+        }
+        assert_eq!(
+            message::<Nothing>(json!({"sent": 1})),
+            "the input takes no fields"
+        );
+        assert_eq!(
+            message::<Outer>(json!({"inner": {"sent": 1}})),
+            "`inner` takes no fields"
+        );
+    }
 }

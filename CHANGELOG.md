@@ -3,6 +3,13 @@
 Products pin a tag. Until 1.0 a breaking change raises the second number; what a product has
 to change is marked **Breaking**.
 
+## Unreleased
+
+Fixed:
+
+- The error for a field of an input without fields says "the input takes no fields", not
+  "`*` takes no fields". `details.field` is still `*`.
+
 ## 0.2.1
 
 Added:
