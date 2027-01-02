@@ -92,6 +92,16 @@ fn a_bad_line_gets_an_error_and_changes_nothing_else() {
 }
 
 #[test]
+fn a_byte_order_mark_is_no_part_of_the_first_line() {
+    let test = TestHome::new();
+    let input = "\u{feff}{\"op\": \"item_count\"}\n{\"op\": \"item_count\"}\n";
+    let outcome = run_with_stdin(test.path(), &["batch"], input.as_bytes());
+    for answer in answers(&outcome.stdout) {
+        assert_eq!(answer["ok"], true, "{answer}");
+    }
+}
+
+#[test]
 fn the_store_is_created_by_the_first_call_of_a_known_operation() {
     let test = TestHome::new();
     let home = test.path().join("none");

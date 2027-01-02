@@ -20,13 +20,13 @@ use crate::text::hex;
 use crate::time::Timestamp;
 use crate::validate;
 
-const KEY_FIELD: &str = "idempotency_key";
+pub(crate) const KEY_FIELD: &str = "idempotency_key";
 const REPLAYED_FIELD: &str = "replayed";
 
 /// Whether an operation changes the store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpKind {
-    /// It changes nothing.
+    /// It changes nothing: what it writes is not committed.
     Read,
     /// It changes the store, once per idempotency key.
     Write {
@@ -74,7 +74,8 @@ pub trait Op<E>: 'static {
     const NETWORK: bool = false;
     /// A struct with `deny_unknown_fields`.
     type Input: DeserializeOwned + Serialize + JsonSchema;
-    /// A struct that can be read back from its own JSON.
+    /// A struct that can be read back from its own JSON. A write with a key that returns
+    /// another one fails and changes nothing.
     type Output: Serialize + DeserializeOwned + JsonSchema;
     /// What `prepare` hands to `run`.
     type Prepared: Default;
@@ -358,14 +359,40 @@ pub(crate) fn invoke<E, O: Op<E>>(
         return Ok(reply);
     }
     let output = O::run(&tx, &input, prepared)?;
-    if let Some(Request { key, hash }) = &request {
-        idempotency::store(&tx, O::NAME, key, hash, &to_json(&output)?)?;
+    // A read is not committed, so it cannot change the store.
+    if O::KIND != OpKind::Read {
+        // An output that cannot be written or read back has to fail while nothing counts yet.
+        let response = to_json(&output)?;
+        if let Some(Request { key, hash }) = &request {
+            let response = response.to_string();
+            check_remembered::<O::Output>(O::NAME, &response)?;
+            idempotency::store(&tx, O::NAME, key, hash, &response)?;
+        }
+        transaction.commit()?;
     }
-    transaction.commit()?;
     Ok(Reply {
         output,
         replayed: false,
     })
+}
+
+/// Fails when a retry could not read this response. A retry reads the text, which unlike a `Value`
+/// has a limit to its depth.
+fn check_remembered<T: DeserializeOwned>(op: &str, response: &str) -> Result<()> {
+    let response: Value = serde_json::from_str(response).map_err(|_| {
+        Error::invalid_input(
+            "input",
+            "the result is nested too deeply to be remembered for a retry; nothing was changed",
+        )
+        .with_hint("Send an input that is nested less deeply.")
+    })?;
+    serde_json::from_value::<T>(response)
+        .map(drop)
+        .map_err(|_| {
+            Error::internal(format!(
+                "the result of `{op}` could not be read back for a retry; nothing was changed"
+            ))
+        })
 }
 
 /// The remembered reply to a request, read in a transaction of its own.
@@ -382,8 +409,9 @@ fn replay<E, O: Op<E>>(tx: &Tx<'_, E>, request: &Request) -> Result<Option<Reply
     let Some(response) = idempotency::lookup(tx, O::NAME, &request.key, &request.hash)? else {
         return Ok(None);
     };
-    let output = serde_json::from_value(response).map_err(|error| {
-        Error::internal(format!("cannot read a remembered response: {error}")).with_hint(
+    let output = serde_json::from_value(response).map_err(|_| {
+        // The reason could repeat what was stored.
+        Error::internal("cannot read a remembered response").with_hint(
             "The original call did take effect. Do not repeat it with a new idempotency_key; \
              read the current state instead.",
         )
@@ -495,9 +523,10 @@ fn property_names(schema: &Value) -> HashSet<String> {
 /// Because the hash covers the filled-in defaults, a retry across an upgrade that adds an input
 /// field is an `idempotency_conflict` by design.
 fn request_hash(input: &impl Serialize) -> Result<String> {
-    // `Value` keeps the keys of its objects sorted.
-    let canonical = to_json(input)?.to_string();
-    Ok(hex(&Sha256::digest(canonical)))
+    let mut canonical = to_json(input)?;
+    // `Value` sorts its keys only while no crate of the program turns on `preserve_order`.
+    canonical.sort_all_objects();
+    Ok(hex(&Sha256::digest(canonical.to_string())))
 }
 
 pub(crate) fn to_json(value: &impl Serialize) -> Result<Value> {

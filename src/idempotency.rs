@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::json::Json;
 use crate::op::Tx;
 
-/// The table that keeps them. A product has it in its first migration.
+/// The table that keeps them. A product has it in one of its migrations.
 pub const TABLE: &str = "\
 CREATE TABLE idempotency (
   op           TEXT NOT NULL,
@@ -40,19 +40,19 @@ pub(crate) fn lookup<E>(
     }
 }
 
-/// Remembers the response to a request.
+/// Remembers the response to a request, which is JSON.
 pub(crate) fn store<E>(
     tx: &Tx<'_, E>,
     op: &str,
     key: &str,
     request_hash: &str,
-    response: &Value,
+    response: &str,
 ) -> Result<()> {
     tx.conn()
         .prepare_cached(
             "INSERT INTO idempotency (op, key, request_hash, response, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
         )?
-        .execute(params![op, key, request_hash, Json(response), tx.now()])?;
+        .execute(params![op, key, request_hash, response, tx.now()])?;
     Ok(())
 }

@@ -23,8 +23,8 @@ the batch mode, the MCP server and the schemas follow from them.
 ## What it does
 
 - **One definition, every interface.** An operation is a Rust type with an input and
-  an output. It is a command, a batch line and an MCP tool with the same name, JSON
-  Schema and errors.
+  an output. It is a command, a batch line and an MCP tool with the same name, input
+  and errors. `schema` prints both JSON Schemas; MCP lists only that of the input.
 - **One transaction for each call.** A write holds the lock from its first read, so
   what it checked still holds when it writes. Nothing stays behind when it fails.
 - **Safe retries.** A repeated call with the same idempotency key gets the first
@@ -62,8 +62,7 @@ const SCHEMA: Schema = Schema {
     foreign_reason: "not_a_jot_store",
     application_id: 0x4a4f_5421,
     migrations: &[
-        "PRAGMA application_id = 0x4a4f5421;
-         CREATE TABLE notes (id TEXT PRIMARY KEY, text TEXT NOT NULL, actor TEXT NOT NULL) STRICT;",
+        "CREATE TABLE notes (id TEXT PRIMARY KEY, text TEXT NOT NULL, actor TEXT NOT NULL) STRICT;",
         idempotency::TABLE,
     ],
 };

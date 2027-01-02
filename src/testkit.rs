@@ -1,5 +1,6 @@
-//! Support for tests: temporary directories and the check of output types.
+//! Support for tests: temporary directories and checks of the operations of a product.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use schemars::JsonSchema;
@@ -8,7 +9,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use crate::home::{Home, Place};
-use crate::op::schema_of;
+use crate::op::{Registry, schema_of};
 
 pub mod process;
 
@@ -57,6 +58,13 @@ pub fn unreadable<T: JsonSchema>() -> Vec<String> {
         &mut problems,
     );
     problems
+}
+
+/// The names that more than one operation has. Only the first of them can be called.
+pub fn repeated_names<E>(registry: &Registry<E>) -> Vec<&'static str> {
+    let mut seen = HashSet::new();
+    let names = registry.iter().map(|operation| operation.name);
+    names.filter(|name| !seen.insert(*name)).collect()
 }
 
 /// Everything `read` requires, `written` must require at the same place.

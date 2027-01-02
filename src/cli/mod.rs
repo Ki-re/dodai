@@ -16,7 +16,7 @@ use serde_json::json;
 use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::home::{Home, Place};
-use crate::op::{CallMeta, Idempotency, OpKind, Registry};
+use crate::op::{CallMeta, Idempotency, KEY_FIELD, OpKind, Registry};
 
 use args::{Cli, Command, Global, OpArgs};
 use output::{ascii_json, write_error, write_line};
@@ -111,6 +111,7 @@ fn call<E>(product: &'static Product<E>, outer: Global, argv: Vec<OsString>) -> 
         actor: global.actor(product.actor_variable).unwrap_or_default(),
         idempotency_key: args.idempotency_key,
     };
+    let has_key = meta.idempotency_key.is_some() || input.get(KEY_FIELD).is_some();
     let engine = (product.open)(&Home::resolve(global.home, product.place)?)?;
     let result = engine.call(operation.name, input, &meta)?;
     let text = match &args.raw {
@@ -122,7 +123,12 @@ fn call<E>(product: &'static Product<E>, outer: Global, argv: Vec<OsString>) -> 
         if operation.kind == OpKind::Read {
             return error;
         }
-        error.with_hint("The operation did take effect. Read the current state; do not repeat it.")
+        error.with_hint(if has_key {
+            "The operation did take effect. Send the same call with the same idempotency_key again \
+             to get its result."
+        } else {
+            "The operation did take effect. Read the current state; do not repeat it."
+        })
     })
 }
 

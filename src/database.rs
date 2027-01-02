@@ -1,5 +1,6 @@
 //! Shared SQLite database open protocol, migrations and transactions.
 
+use std::collections::BTreeSet;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
@@ -22,9 +23,14 @@ pub struct Schema {
     pub product: &'static str,
     /// `details.reason` when the file belongs to another program, such as `not_an_example_store`.
     pub foreign_reason: &'static str,
-    /// Expected `PRAGMA application_id` set by the first migration.
-    pub application_id: i64,
-    /// SQL scripts taking the schema from version `index` to `index + 1`.
+    /// The `PRAGMA application_id` of the file, set with the version.
+    pub application_id: i32,
+    /// SQL scripts taking the schema from version `index` to `index + 1`. They run with
+    /// `foreign_keys` off, so that one can rebuild a table. So `ON DELETE` and `ON UPDATE` do
+    /// nothing in them: a script deletes or changes the referring rows itself.
+    ///
+    /// At the end every reference is checked. A store with a broken one is refused and stays as it
+    /// was, even when it was broken before. The version that wrote the store still opens it.
     pub migrations: &'static [&'static str],
 }
 
@@ -103,7 +109,12 @@ fn prepare(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
 
     let schema_version = schema.migrations.len();
     if user_version(conn)? < schema_version {
-        migrate(conn, path, schema)?;
+        // Dropping a table deletes its rows, and with them or against them those that refer to it.
+        // SQLite ignores this pragma inside a transaction.
+        conn.pragma_update(None, "foreign_keys", false)?;
+        let migrated = migrate(conn, path, schema);
+        conn.pragma_update(None, "foreign_keys", true)?;
+        migrated?;
     }
     if user_version(conn)? > schema_version {
         let product = schema.product;
@@ -126,7 +137,27 @@ fn migrate(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
         for migration in schema.migrations.iter().skip(version) {
             transaction.execute_batch(migration)?;
         }
-        transaction.execute_batch(&format!("PRAGMA user_version = {schema_version}"))?;
+        let tables = transaction
+            .prepare("PRAGMA foreign_key_check")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<BTreeSet<String>>>()?;
+        if !tables.is_empty() {
+            return Err(Error::store(
+                "broken_references",
+                "the store cannot be upgraded, because rows refer to missing ones, maybe since before \
+                 the upgrade; nothing was changed",
+            )
+            .with_detail("tables", tables)
+            .with_hint(format!(
+                "Go on with the version of {} that wrote the store. The rows are in the tables of \
+                 the details.",
+                schema.product
+            )));
+        }
+        transaction.execute_batch(&format!(
+            "PRAGMA application_id = {}; PRAGMA user_version = {schema_version}",
+            schema.application_id
+        ))?;
     }
     Ok(transaction.commit()?)
 }
@@ -153,19 +184,21 @@ fn check_owner(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
             Some(ffi::ErrorCode::NotADatabase) => foreign(),
             _ => error.into(),
         })?;
-    let application_id: i64 = conn.pragma_query_one(None, "application_id")?;
-    let is_new = objects == 0 && application_id == 0;
+    let application_id: i32 = conn.pragma_query_one(None, "application_id")?;
+    let version: i32 = conn.pragma_query_one(None, "user_version")?;
+    let is_new = objects == 0 && application_id == 0 && version == 0;
     if !is_new && application_id != schema.application_id {
         return Err(foreign());
     }
     Ok(())
 }
 
-/// Creates the file closed to other users, whatever its directory allows. SQLite gives the files
-/// beside it the same permissions.
+/// Creates the file with mode 0600, whatever its directory allows. For one that is there but empty
+/// it tries to set that mode, and goes on when it cannot, as for the file of another user. SQLite
+/// gives the files beside it the same permissions.
 #[cfg(unix)]
 fn create_private(path: &Path) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     let created = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -176,7 +209,15 @@ fn create_private(path: &Path) -> Result<()> {
             "cannot create `{}`: {error}",
             path.display()
         ))),
-        _ => Ok(()),
+        Err(_) => {
+            // Looked at by its path: closing a handle would drop the locks that this process has.
+            if std::fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() == 0) {
+                // A file system without permissions must not stop the store from opening.
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+            }
+            Ok(())
+        }
+        Ok(_) => Ok(()),
     }
 }
 
@@ -231,6 +272,7 @@ impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
         use rusqlite::Error as Sql;
 
+        let cause = cause(&error);
         let unreadable = matches!(
             error,
             Sql::FromSqlConversionFailure(..)
@@ -250,22 +292,39 @@ impl From<rusqlite::Error> for Error {
                 | ffi::ErrorCode::DiskFull
                 | ffi::ErrorCode::SystemIoFailure
                 | ffi::ErrorCode::CannotOpen,
-            ) => Self::io(format!("cannot read or write the store: {error}")).with_hint(
+            ) => Self::io(format!("cannot read or write the store: {cause}")).with_hint(
                 "Check that the disk of the store has free space and that its directory and files \
                  are writable, then send the same call again.",
             ),
-            Some(ffi::ErrorCode::DatabaseCorrupt | ffi::ErrorCode::NotADatabase) => corrupt(&error),
-            None if unreadable => corrupt(&error),
-            // Its text has the whole SQL.
-            _ if let Sql::SqlInputError { msg, .. } = &error => {
-                Self::internal(format!("the store failed: {msg}"))
-            }
-            _ => Self::internal(format!("the store failed: {error}")),
+            Some(ffi::ErrorCode::DatabaseCorrupt | ffi::ErrorCode::NotADatabase) => corrupt(cause),
+            None if unreadable => corrupt("a value in it is not what it should be"),
+            _ => Self::internal(format!("the store failed: {cause}")),
         }
     }
 }
 
-/// The stored data cannot be what the product wrote.
+/// What SQLite says, without text that was sent or stored: its messages can quote the values of a
+/// call, and an error of a conversion the value itself.
+fn cause(error: &rusqlite::Error) -> String {
+    use rusqlite::Error as Sql;
+
+    match error {
+        // These name the constraint and its columns. Of a `RAISE` it is the text of the product.
+        Sql::SqliteFailure(failure, Some(message))
+            if failure.code == ffi::ErrorCode::ConstraintViolation =>
+        {
+            message.clone()
+        }
+        Sql::SqliteFailure(failure, _) | Sql::SqlInputError { error: failure, .. } => {
+            failure.to_string()
+        }
+        Sql::ToSqlConversionFailure(_) => "a value has no form for the database".to_owned(),
+        // The others are mistakes of the product and name what is in its code.
+        _ => error.to_string(),
+    }
+}
+
+/// The stored data cannot be what the product wrote. The cause must not repeat it.
 pub fn corrupt(cause: impl std::fmt::Display) -> Error {
     Error::store("corrupt", format!("the store is damaged: {cause}"))
         .with_hint("Restore the store from a backup.")
@@ -302,9 +361,8 @@ mod tests {
 
     use super::*;
 
-    const TEST_APP_ID: i64 = 0x5445_5354;
-    const TEST_MIGRATIONS: [&str; 1] =
-        ["PRAGMA application_id = 0x54455354; CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT;"];
+    const TEST_APP_ID: i32 = 0x5445_5354;
+    const TEST_MIGRATIONS: [&str; 1] = ["CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT;"];
     const TEST_SCHEMA: Schema = Schema {
         product: "Test",
         foreign_reason: "not_a_test_store",
@@ -323,7 +381,7 @@ mod tests {
         assert_eq!(number("synchronous"), 2);
         assert_eq!(number("foreign_keys"), 1);
         assert_eq!(number("recursive_triggers"), 1);
-        assert_eq!(number("application_id"), TEST_APP_ID);
+        assert_eq!(number("application_id"), i64::from(TEST_APP_ID));
         assert_eq!(number("user_version"), 1);
         let mode: String = transaction.pragma_query_one(None, "journal_mode").unwrap();
         assert_eq!(mode, "wal");
@@ -356,6 +414,20 @@ mod tests {
         let error = Database::open(&newer_path, &TEST_SCHEMA).unwrap_err();
         assert_eq!(error.code(), ErrorCode::STORE);
         assert_eq!(error.details()["reason"], "too_new");
+    }
+
+    #[test]
+    fn foreign_keys_are_on_again_after_a_failed_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.db");
+        let conn = Connection::open(&path).unwrap();
+        let broken = Schema {
+            migrations: &["nonsense"],
+            ..TEST_SCHEMA
+        };
+        prepare(&conn, &path, &broken).unwrap_err();
+        let on: i64 = conn.pragma_query_one(None, "foreign_keys").unwrap();
+        assert_eq!(on, 1);
     }
 
     #[test]

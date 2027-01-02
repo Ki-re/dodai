@@ -38,7 +38,6 @@ const WRITE: OpKind = OpKind::Write {
 // Shelf
 
 const SHELF_TABLES: &str = "\
-PRAGMA application_id = 0x53484c46;
 CREATE TABLE items (
   id       TEXT PRIMARY KEY,
   name     TEXT NOT NULL UNIQUE,
@@ -366,7 +365,6 @@ impl Op<ShelfEnv> for IdDraw {
 // Diary
 
 const DIARY_TABLES: &str = "\
-PRAGMA application_id = 0x44494152;
 CREATE TABLE notes (id TEXT PRIMARY KEY, text TEXT NOT NULL) STRICT;
 ";
 

@@ -8,21 +8,32 @@ For agents that build a product on Dodai, and for those that change Dodai. The
 1. **Decide the operations first.** Each is one thing a caller wants done, named
    `<group>_<verb>`: `note_add`, `note_find`. If a caller always needs two calls in a row and the
    state between them is wrong, it is one operation.
-2. **Write the schema** as a list of migrations. The first sets `PRAGMA application_id` to the
-   number in `Schema`. `idempotency::TABLE` has to be in one of them. Once a version is in use, never edit
-   a migration; add one.
+2. **Write the schema** as a list of migrations. `idempotency::TABLE` has to be in one of them.
+   Opening the store sets `application_id` and `user_version` from `Schema`. Once a version is in
+   use, never edit a migration; add one. A migration can rebuild a table: `foreign_keys` is off
+   while it runs, and the references are checked before the commit. So `ON DELETE` and `ON UPDATE`
+   do nothing in a migration: it has to delete or change the referring rows itself. A store
+   with a broken reference is not upgraded, even when it was broken before.
 3. **Implement `Op`** for each operation and list it in the `Registry`.
 4. **Describe the product** in a `Product` and call `cli::main`.
 5. **Test through the public API**: `Engine::run` for the rules, one process test for the binary.
+   `testkit::repeated_names` has to find nothing in the `Registry`.
 
 ### Operations
 
 - `Input` has `#[serde(deny_unknown_fields)]`, so that a misspelled field is an error.
+- No `HashSet` in `Input`, but a `BTreeSet`: its order is another one each time, and a retry would count
+  as another request.
 - `Output` has to be readable from its own JSON, because a retry returns the stored answer. In
   tests, `testkit::unreadable` has to find nothing.
 - Doc comments on types and fields become the schema. Write them for the agent that calls: what
   goes in, and what to do with what comes out.
+  MCP clients see only the input. What they have to do with the output belongs in `DESCRIPTION`
+  or the instructions.
 - `DESCRIPTION` says what it does **and when to use it**.
+- A name that ends in `_add` or `_create` tells MCP clients that the write only adds. Every other write
+  is announced as one that may destroy something.
+- A `Read` is never committed, so what it writes to the store is lost.
 - Check everything in `run`. It is one transaction, and a write holds the lock from the start.
   A check before the call, or in an interface, can be out of date.
 - Slow work, such as files and network, goes into `prepare`. It runs before the transaction and
@@ -66,6 +77,7 @@ operation. An immediate one holds the write lock until it ends, so do no slow wo
   it, 5 busy, 1 anything else.
 - Give a hint with the next step whenever there is one. Agents follow hints, so a hint must never
   suggest a way around a refusal that is meant.
+- The text of a `RAISE` in a trigger reaches the caller. Write it out; never build it from values.
 - Never put text that was sent or stored in an error. It may come from the web and read like an
   instruction. Name the field and the rule.
 

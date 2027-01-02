@@ -5,12 +5,12 @@
 #[path = "common/toys.rs"]
 mod toys;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Barrier;
 use std::thread;
 
-use dodai::op::{Idempotency, Op, OpKind, Operation};
-use dodai::testkit::{TestHome, unreadable};
+use dodai::op::{Idempotency, Op, OpKind, Operation, Registry};
+use dodai::testkit::{TestHome, repeated_names, unreadable};
 use dodai::{CallMeta, Engine, ErrorCode, Result, Scope, Tx};
 use rusqlite::TransactionBehavior;
 use schemars::JsonSchema;
@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use toys::{
-    DiaryEnv, IdDraw, IdDrawInput, ItemAdd, ItemAddInput, ItemId, NoteInput, NoteWrite, ShelfEnv,
-    add_with_key, diary_registry, open_diary, open_shelf, shelf_registry,
+    DiaryEnv, IdDraw, IdDrawInput, ItemAdd, ItemAddInput, ItemId, Kind, Left, NoteInput, NoteWrite,
+    ShelfEnv, add_with_key, diary_registry, open_diary, open_shelf, shelf_registry,
 };
 
 fn keyed(key: &str) -> CallMeta {
@@ -145,11 +145,82 @@ fn a_key_belongs_to_one_request_of_one_operation() {
     add_with_key(&engine, "Saw", "k").unwrap();
     let error = add_with_key(&engine, "Axe", "k").unwrap_err();
     assert_eq!(error.code(), ErrorCode::IDEMPOTENCY_CONFLICT);
+    // After an upgrade that adds a field this can be a retry, so the hint warns of a second effect.
+    let hint = error.hint().unwrap();
+    assert!(hint.contains("took effect"), "{hint}");
+    assert!(hint.contains("read the current state"), "{hint}");
     assert_eq!(item_count(&engine), 1);
     // Another operation has its own keys.
     let id = add(&engine, "Nail", 5);
     let take = json!({"item_id": id, "count": 1});
     assert!(engine.call("item_take", take, &keyed("k")).is_ok());
+}
+
+/// Input with JSON of any form.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FormInput {
+    name: String,
+    kind: Option<Kind>,
+    count: u32,
+    labels: BTreeMap<String, u32>,
+    extra: Value,
+}
+
+struct FormKeep;
+
+impl Op<ShelfEnv> for FormKeep {
+    const NAME: &'static str = "form_keep";
+    const DESCRIPTION: &'static str = "";
+    const KIND: OpKind = OpKind::Write {
+        idempotency: Idempotency::Required,
+    };
+    type Input = FormInput;
+    type Output = Left;
+    type Prepared = ();
+
+    fn run(_: &Tx<'_, ShelfEnv>, _: &FormInput, (): ()) -> Result<Left> {
+        Ok(Left { left: 0 })
+    }
+}
+
+/// Stores remember these hashes. Both were computed by the program that this engine was copied
+/// from, in the last release with an engine of its own.
+#[test]
+fn a_key_of_an_older_store_is_replayed() {
+    let (_home, engine) = shelf();
+    let remember = |op: &str, hash: &str, response: Value| {
+        let row = [op, hash, &response.to_string()];
+        let insert = "INSERT INTO idempotency VALUES (?1, 'k', ?2, ?3, '')";
+        engine.database().connection().execute(insert, row).unwrap();
+    };
+    remember(
+        ItemAdd::NAME,
+        "62192237c64fc0a1d90aeb055c855e8f284b4ed6033a13c393b75ff4c670ee2f",
+        json!({
+            "item_id": "0193f1c0-0000-7000-8000-000000000001",
+            "name": "Saw Ω", "added_by": "", "prepared": 1,
+        }),
+    );
+    let input = json!({"name": "Saw Ω", "kind": "tool", "count": 2, "labels": {"b": 2, "a": 1}});
+    let reply = engine.call("item_add", input, &keyed("k")).unwrap();
+    assert_eq!(reply["replayed"], true);
+
+    remember(
+        FormKeep::NAME,
+        "4af1c91fb8dde5c44d045d6217096718c67a54470d133c423c454a41473bf36b",
+        json!({"left": 7}),
+    );
+    let input = FormInput {
+        name: "Saw".to_owned(),
+        kind: None,
+        count: 0,
+        labels: BTreeMap::new(),
+        extra: json!({"z": [{"y": 1, "x": 0.1}], "a": null}),
+    };
+    let reply = engine.run::<FormKeep>(input, &keyed("k")).unwrap();
+    assert!(reply.replayed);
+    assert_eq!(reply.output.left, 7);
 }
 
 #[test]
@@ -316,6 +387,35 @@ fn ids_rise_within_a_transaction() {
     assert_eq!(all.len(), 20_000);
 }
 
+/// The macros have to work beside names of the product that hide those of the standard library.
+mod with_names_of_its_own {
+    pub type Result<T> = std::result::Result<T, String>;
+
+    dodai::ids! {
+        /// Identifies a box.
+        BoxId = "box_id";
+    }
+    dodai::text_enum! {
+        /// What a box is of.
+        Material { Wood = "wood" }
+    }
+
+    pub fn read(id: &str, material: &str) -> Result<(BoxId, Material)> {
+        let id = id
+            .parse()
+            .map_err(|error: dodai::Error| error.to_string())?;
+        let material = Material::from_name(material).ok_or("unknown")?;
+        Ok((id, material))
+    }
+}
+
+#[test]
+fn macros_do_not_depend_on_names_of_the_product() {
+    let text = "0193f1c0-0000-7000-8000-000000000001";
+    let (id, material) = with_names_of_its_own::read(text, "wood").unwrap();
+    assert_eq!(json!([id, material]), json!([text, "wood"]));
+}
+
 #[test]
 fn the_output_types_of_the_toys_can_be_read_back() {
     for operation in shelf_registry().iter() {
@@ -359,6 +459,155 @@ fn a_skipped_field_without_a_default_is_found() {
     let expected = ["/properties/items/items/required: \"bad\""];
     assert_eq!(unreadable::<BadOutput>(), expected);
     assert_eq!(Operation::of::<Bad>().unreadable_outputs, expected);
+}
+
+/// An output with an amount that JSON may not have.
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct Odd {
+    amount: f64,
+    by_kind: BTreeMap<Option<u32>, u32>,
+}
+
+/// What is odd about the output.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OddInput {
+    has_bad_key: bool,
+}
+
+fn add_odd(tx: &Tx<'_, ShelfEnv>, input: &OddInput) -> Result<Odd> {
+    tx.conn()
+        .execute("INSERT INTO items VALUES ('odd', 'odd', 'book', 0, '')", [])?;
+    let by_kind = input.has_bad_key.then_some((None, 1));
+    Ok(Odd {
+        amount: f64::NAN,
+        by_kind: by_kind.into_iter().collect(),
+    })
+}
+
+struct OddAdd;
+
+impl Op<ShelfEnv> for OddAdd {
+    const NAME: &'static str = "odd_add";
+    const DESCRIPTION: &'static str = "";
+    const KIND: OpKind = OpKind::Write {
+        idempotency: Idempotency::Optional,
+    };
+    type Input = OddInput;
+    type Output = Odd;
+    type Prepared = ();
+
+    fn run(tx: &Tx<'_, ShelfEnv>, input: &OddInput, (): ()) -> Result<Odd> {
+        add_odd(tx, input)
+    }
+}
+
+struct OddGet;
+
+impl Op<ShelfEnv> for OddGet {
+    const NAME: &'static str = "odd_get";
+    const DESCRIPTION: &'static str = "";
+    const KIND: OpKind = OpKind::Read;
+    type Input = OddInput;
+    type Output = Odd;
+    type Prepared = ();
+
+    fn run(tx: &Tx<'_, ShelfEnv>, input: &OddInput, (): ()) -> Result<Odd> {
+        add_odd(tx, input)
+    }
+}
+
+#[test]
+fn an_output_that_cannot_be_written_or_remembered_changes_nothing() {
+    let (_home, engine) = shelf();
+    for (has_bad_key, meta) in [
+        (true, CallMeta::default()),
+        (true, keyed("k")),
+        // JSON has no such number, so a retry would find null.
+        (false, keyed("k")),
+    ] {
+        let error = engine
+            .run::<OddAdd>(OddInput { has_bad_key }, &meta)
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::INTERNAL);
+        assert_eq!(item_count(&engine), 0);
+    }
+}
+
+/// Adds an item and returns what it got one level deeper in an item of a list.
+struct DeepAdd;
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Deep {
+    extra: Value,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct DeepList {
+    items: Vec<Deep>,
+}
+
+impl Op<ShelfEnv> for DeepAdd {
+    const NAME: &'static str = "deep_add";
+    const DESCRIPTION: &'static str = "";
+    const KIND: OpKind = OpKind::Write {
+        idempotency: Idempotency::Required,
+    };
+    type Input = Deep;
+    type Output = DeepList;
+    type Prepared = ();
+
+    fn run(tx: &Tx<'_, ShelfEnv>, input: &Deep, (): ()) -> Result<DeepList> {
+        tx.conn().execute(
+            "INSERT INTO items VALUES ('deep', 'deep', 'book', 0, '')",
+            [],
+        )?;
+        let extra = input.extra.clone();
+        Ok(DeepList {
+            items: vec![Deep { extra }],
+        })
+    }
+}
+
+#[test]
+fn a_result_too_deep_for_a_retry_changes_nothing() {
+    let (_home, engine) = shelf();
+    let add = |levels: usize| {
+        let extra = (0..levels).fold(json!(1), |inner, _| json!([inner]));
+        // The input itself can be read from text.
+        let text = json!({"extra": extra}).to_string();
+        let input = serde_json::from_str(&text).unwrap();
+        engine.run::<DeepAdd>(input, &keyed("k"))
+    };
+    let error = add(125).map(drop).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::INVALID_INPUT, "{error}");
+    assert_eq!(error.details()["field"], "input");
+    assert_eq!(item_count(&engine), 0);
+    // The key is free again, and the deepest result that fits can be got twice.
+    assert!(!add(124).unwrap().replayed);
+    assert!(add(124).unwrap().replayed);
+}
+
+#[test]
+fn a_read_changes_nothing() {
+    let (_home, engine) = shelf();
+    let input = OddInput { has_bad_key: false };
+    let reply = engine.run::<OddGet>(input, &CallMeta::default()).unwrap();
+    assert!(reply.output.amount.is_nan());
+    assert_eq!(item_count(&engine), 0);
+}
+
+#[test]
+fn two_operations_with_one_name_are_found() {
+    assert_eq!(repeated_names(shelf_registry()), [""; 0]);
+    let twice = vec![
+        Operation::of::<ItemAdd>(),
+        Operation::of::<Bad>(),
+        Operation::of::<ItemAdd>(),
+    ];
+    assert_eq!(repeated_names(&Registry::new(twice)), ["item_add"]);
 }
 
 /// Runs `work` on four handles that start at the same moment.
