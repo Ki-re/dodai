@@ -226,9 +226,16 @@ pub fn parse(
         .unwrap_or("the arguments are not valid");
     let program = command.get_bin_name().unwrap_or_default();
     let hint = match error.kind() {
-        // Any other word is taken for an operation, so this is the operand of `help`.
+        // The operand of `help`, or a word after a command of the product that has subcommands. Any
+        // other word is taken for an operation.
         ErrorKind::InvalidSubcommand => format!(
-            "Run `{program} <operation> --help` for an operation, `{program} ops` for their names."
+            "Run `{program} <operation> --help` for an operation, `{program} ops` for their names, \
+             `{program} <command> --help` for a command."
+        ),
+        // The whole command line; the parser of an operation has no commands.
+        _ if command.has_subcommands() => format!(
+            "Run `{program} --help` for the accepted arguments, `{program} <command> --help` for \
+             those of a command."
         ),
         _ => format!("Run `{program} --help` for the accepted arguments."),
     };

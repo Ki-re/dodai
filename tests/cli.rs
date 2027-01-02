@@ -81,6 +81,8 @@ fn a_command_of_the_product_gets_its_arguments_and_the_home() {
 
     let error = run(home, &["where", "--port", "many"]).error(2, "invalid_input");
     assert_eq!(error["details"]["field"], "arguments");
+    let hint = error["hint"].as_str().unwrap();
+    assert!(hint.contains("`shelf <command> --help`"), "{hint}");
     let none = home.join("none");
     run(&none, &["where"]).error(1, "io");
 
@@ -301,6 +303,7 @@ fn help_for_an_operation_and_an_empty_name_have_hints() {
     let test = TestHome::new();
     for (arguments, hinted) in [
         (&["help", "item_add"][..], "`shelf <operation> --help`"),
+        (&["help", "nothing"], "`shelf <command> --help`"),
         (&["item_add", "name= "], "Send the name"),
     ] {
         let error = run(test.path(), arguments).error(2, "invalid_input");
