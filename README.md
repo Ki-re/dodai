@@ -136,6 +136,7 @@ static PRODUCT: Product<Env> = Product {
     open,
     files,
     commands: &[],
+    remote: None,
 };
 
 fn main() -> ExitCode {

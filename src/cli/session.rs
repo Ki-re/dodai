@@ -1,11 +1,11 @@
-//! Looking up operations, and a store that opens on the first call.
+//! Looking up operations, and the store of the process, which opens on the first call.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::Product;
+use super::{Calls, Product, RemoteStore};
 use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::home::Home;
@@ -53,30 +53,56 @@ fn closest<'a>(name: &str, known: impl Iterator<Item = &'a str>) -> Vec<&'a str>
     scored.into_iter().map(|(_, name)| name).collect()
 }
 
-/// A store that is opened, and created, by the first call of a known operation.
-#[derive(Debug)]
+enum Store<E: 'static> {
+    Local(Engine<E>),
+    Remote(Box<dyn Calls<E>>),
+}
+
+/// The store of the process. It is opened, and a local one created, by the first call of a known
+/// operation. While a remote one is chosen, no local one is opened.
+// Without `Debug`, because the value of the variable can hold a password.
 pub struct Session<E: 'static> {
     pub product: &'static Product<E>,
+    /// The value of `--home`.
     home: Option<PathBuf>,
-    open: Option<Engine<E>>,
+    /// The remote store, when it is chosen, and the value of its variable.
+    remote: Option<(&'static RemoteStore<E>, String)>,
+    open: Option<Store<E>>,
 }
 
 impl<E> Session<E> {
-    /// A session on this directory, else on the default one.
+    /// A session on this directory, else on the store that the environment names.
     pub fn new(product: &'static Product<E>, home: Option<PathBuf>) -> Self {
+        let remote = product.remote.as_ref().filter(|_| home.is_none());
+        let remote = remote.and_then(|remote| {
+            let value = std::env::var_os(remote.variable)?;
+            (!value.is_empty()).then(|| (remote, value.to_string_lossy().into_owned()))
+        });
         Self {
             product,
             home,
+            remote,
             open: None,
         }
     }
 
-    /// The directory of the store, which `--out` must not write into.
+    /// Whether the store is on another machine.
+    pub fn is_remote(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    /// Whether the store has this operation.
+    pub fn offers(&self, operation: &Operation<E>) -> bool {
+        let remote = self.remote.as_ref();
+        remote.is_none_or(|(remote, _)| (remote.offers)(operation))
+    }
+
+    /// The directory of the local store, in use or not, which `--out` must not write into.
     pub fn home(&self) -> Result<Home> {
         Home::resolve(self.home.clone(), self.product.place)
     }
 
-    /// Opens the store, unless it is open.
+    /// Opens the store, unless it is open. For a remote one this only checks the settings.
     pub fn open(&mut self) -> Result<()> {
         self.store().map(drop)
     }
@@ -84,13 +110,19 @@ impl<E> Session<E> {
     /// Calls an operation. A store that failed to open is tried again by the next call.
     pub fn call(&mut self, name: &str, input: Value, meta: &CallMeta) -> Result<Value> {
         let operation = operation(self.product, name)?;
-        self.store()?.call(operation.name, input, meta)
+        match self.store()? {
+            Store::Local(engine) => engine.call(operation.name, input, meta),
+            Store::Remote(remote) => remote.call(operation, &input, meta),
+        }
     }
 
-    fn store(&mut self) -> Result<&Engine<E>> {
+    fn store(&mut self) -> Result<&Store<E>> {
         let store = match self.open.take() {
             Some(store) => store,
-            None => (self.product.open)(&self.home()?)?,
+            None => match &self.remote {
+                Some((remote, value)) => Store::Remote((remote.open)(value)?),
+                None => Store::Local((self.product.open)(&self.home()?)?),
+            },
         };
         Ok(self.open.insert(store))
     }

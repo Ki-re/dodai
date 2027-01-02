@@ -112,6 +112,7 @@ fn a_word_for_two_things_is_found() {
     ];
     let product = Product {
         commands: &COMMANDS,
+        remote: None,
         ..SHELF
     };
     let mut repeated = repeated_words(&product);

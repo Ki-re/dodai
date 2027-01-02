@@ -8,8 +8,10 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 #[cfg(feature = "cli")]
+use dodai::ErrorCode;
+#[cfg(feature = "cli")]
 use dodai::cli::{
-    ProductCommand,
+    Calls, ProductCommand, RemoteStore,
     clap::{self, Args},
 };
 use dodai::database::{Database, Schema};
@@ -21,7 +23,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "cli")]
-use serde_json::json;
+use serde_json::{Value, json};
 
 ids! {
     /// Identifies an item.
@@ -502,7 +504,53 @@ pub static SHELF: dodai::cli::Product<ShelfEnv> = dodai::cli::Product {
     open: open_shelf,
     files: shelf_files,
     commands: &[WHERE],
+    remote: Some(RemoteStore {
+        variable: "SHELF_STORE",
+        offers: |operation| operation.paths == Paths::None,
+        open: open_elsewhere,
+    }),
 };
+
+/// The password that `SHELF_STORE` must have.
+#[cfg(feature = "cli")]
+pub const PASSWORD: &str = "open-sesame";
+
+/// Stands for a store on another machine: `<password>@<directory>`.
+#[cfg(feature = "cli")]
+fn open_elsewhere(value: &str) -> Result<Box<dyn Calls<ShelfEnv>>> {
+    match value.split_once('@') {
+        Some((PASSWORD, directory)) => Ok(Box::new(Elsewhere(directory.into()))),
+        _ => Err(Error::invalid_input(
+            "SHELF_STORE",
+            "`SHELF_STORE` must be the password, an @ and a directory",
+        )),
+    }
+}
+
+#[cfg(feature = "cli")]
+struct Elsewhere(PathBuf);
+
+#[cfg(feature = "cli")]
+impl Calls<ShelfEnv> for Elsewhere {
+    fn call(
+        &self,
+        operation: &Operation<ShelfEnv>,
+        input: &Value,
+        meta: &CallMeta,
+    ) -> Result<Value> {
+        if operation.paths != Paths::None {
+            return Err(Error::unknown_op().with_hint("Run it where the store is."));
+        }
+        if !self.0.exists() {
+            return Err(Error::new(
+                ErrorCode::new("unavailable", 5),
+                "the other machine does not answer",
+            ));
+        }
+        let home = Home::resolve(Some(self.0.clone()), SHELF_PLACE)?;
+        open_shelf(&home)?.call(operation.name, input.clone(), meta)
+    }
+}
 
 /// `shelf where`, a command that is no operation.
 #[cfg(feature = "cli")]

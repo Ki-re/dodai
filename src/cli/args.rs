@@ -170,10 +170,17 @@ pub fn op_command<E>(product: &Product<E>, operation: &Operation<E>) -> clap::Co
 
 fn with_defaults<E>(command: clap::Command, product: &Product<E>) -> clap::Command {
     let place = product.place;
+    let (what, remote) = match &product.remote {
+        Some(remote) => (
+            "a local store",
+            format!("the store of {}, else ", remote.variable),
+        ),
+        None => ("the store", String::new()),
+    };
     command
         .mut_arg("home", |home| {
             home.help(format!(
-                "Directory of the store [default: {}, else ~/{}]",
+                "Directory of {what} [default: {remote}{}, else ~/{}]",
                 place.variable, place.directory
             ))
         })
@@ -268,6 +275,7 @@ mod tests {
                 stand_in: None,
             },
             commands: &COMMANDS,
+            remote: None,
         };
         let names: Vec<_> = product_commands(&product)
             .map(|(command, _)| command.get_name().to_owned())

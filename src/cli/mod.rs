@@ -13,13 +13,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 pub use clap;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::engine::Engine;
 use crate::error::{Error, Result};
 use crate::files::Files;
 use crate::home::{Home, Place};
-use crate::op::{CallMeta, Idempotency, KEY_FIELD, OpKind, Paths, Registry};
+use crate::op::{CallMeta, Idempotency, KEY_FIELD, OpKind, Operation, Paths, Registry};
 
 use args::{Cli, Command, Global, OpArgs};
 use output::{ascii_json, write_error, write_line};
@@ -50,6 +50,34 @@ pub struct Product<E: 'static> {
     pub files: fn(Home) -> Files,
     /// Commands that are no operations, such as one that serves the store.
     pub commands: &'static [ProductCommand],
+    /// A store that is not on this machine, when the product has a client for one.
+    pub remote: Option<RemoteStore<E>>,
+}
+
+/// How a product reaches a store that is not on this machine.
+///
+/// Operations, batch mode and MCP use it when `--home` is not given and the variable is not empty.
+/// They then neither open nor create a local store, also when the remote one fails.
+#[derive(Debug)]
+pub struct RemoteStore<E: 'static> {
+    /// The environment variable that names the store, such as `EXAMPLE_URL`.
+    pub variable: &'static str,
+    /// Whether the remote store has this operation. MCP lists no other.
+    pub offers: fn(&Operation<E>) -> bool,
+    /// Makes the client from the value of the variable. It checks the settings and contacts nobody
+    /// yet, because a call can still be refused on this machine. The value can hold a password, so
+    /// no error repeats it or a part of it.
+    pub open: fn(&str) -> Result<Box<dyn Calls<E>>>,
+}
+
+/// The client of a remote store.
+pub trait Calls<E> {
+    /// Calls an operation there, at most once, with the output and the errors of a local call.
+    ///
+    /// It also gets operations that `offers` refuses. It answers these with `Error::unknown_op` and
+    /// a hint that says where they work, and sends nothing. When an answer to a write is lost, the
+    /// hint says that it may have taken effect.
+    fn call(&self, operation: &Operation<E>, input: &Value, meta: &CallMeta) -> Result<Value>;
 }
 
 /// A command that a product adds to the built-in ones.
