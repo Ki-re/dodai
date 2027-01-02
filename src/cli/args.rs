@@ -173,14 +173,17 @@ fn with_defaults<E>(command: clap::Command, product: &Product<E>) -> clap::Comma
     let (what, remote) = match &product.remote {
         Some(remote) => (
             "a local store",
-            format!("the store of {}, else ", remote.variable),
+            format!(
+                "; without it, operations use the store of {} when that is set",
+                remote.variable
+            ),
         ),
         None => ("the store", String::new()),
     };
     command
         .mut_arg("home", |home| {
             home.help(format!(
-                "Directory of {what} [default: {remote}{}, else ~/{}]",
+                "Directory of {what} [default: {}, else ~/{}]{remote}",
                 place.variable, place.directory
             ))
         })

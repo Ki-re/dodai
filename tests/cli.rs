@@ -94,6 +94,9 @@ fn a_command_of_the_product_gets_its_arguments_and_the_home() {
     for flag in ["--port <PORT>", "--home <DIR>", "--actor <NAME>"] {
         assert!(help.stdout.contains(flag), "{help:?}");
     }
+    // `SHELF_STORE` is for operations; the command gets only `--home`.
+    let default = "[default: SHELF_HOME, else ~/.shelf]";
+    assert!(help.stdout.contains(default), "{help:?}");
 }
 
 #[test]
