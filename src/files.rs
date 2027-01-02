@@ -229,13 +229,21 @@ impl Files {
     /// Whether this resolved path leads to a file of the store's database or to the place of one.
     fn is_database(&self, path: &Path) -> io::Result<bool> {
         let database = self.home.root().join(self.database);
+        // Once, and kept open while the others are compared with it.
+        #[cfg(windows)]
+        let found = identity(path);
         // The home can have a link to the database. SQLite then keeps the other files beside the
         // real one, or beside the link, depending on the system.
         for base in [place(&database)?, database] {
             for suffix in ["", "-wal", "-shm", "-journal"] {
                 let mut file = base.clone().into_os_string();
                 file.push(suffix);
-                if is_same_file(path, &place(Path::new(&file))?) {
+                let file = place(Path::new(&file))?;
+                #[cfg(windows)]
+                if found.is_some() && found == identity(&file) {
+                    return Ok(true);
+                }
+                if is_same_file(path, &file) {
                     return Ok(true);
                 }
             }
@@ -512,11 +520,17 @@ fn is_claim(metadata: &Metadata) -> bool {
     metadata.is_file() && metadata.len() == 0
 }
 
-/// Whether two resolved paths are the same place or lead to the same file: a hard link, a second
-/// mount and the share name of a directory do not show in the path.
+/// What tells a file apart on Windows, if it can be read, such as not of one that does not exist.
+/// Where a file system gives two files the same index, one is refused as the other: the safe side.
 ///
-/// Where the identity of a file cannot be read, such as of one that does not exist, only the paths
-/// are compared.
+/// It opens the file, which unlike on Unix leaves SQLite's locks alone: they belong to its handles.
+#[cfg(windows)]
+fn identity(path: &Path) -> Option<same_file::Handle> {
+    retry_transient(|| same_file::Handle::from_path(path)).ok()
+}
+
+/// Whether two resolved paths are the same place, or on Unix lead to the same file: a hard link
+/// and a second mount do not show in the path.
 fn is_same_file(path: &Path, other: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -528,11 +542,6 @@ fn is_same_file(path: &Path, other: &Path) -> bool {
         {
             return true;
         }
-    }
-    // Opens both, which unlike on Unix leaves SQLite's locks alone: they belong to its handles.
-    #[cfg(windows)]
-    if same_file::is_same_file(path, other).unwrap_or(false) {
-        return true;
     }
     folded(path) == folded(other)
 }
@@ -940,6 +949,23 @@ mod tests {
             assert_eq!(error.code(), ErrorCode::INVALID_INPUT, "{error}");
         }
         assert_eq!(fs::read_dir(local.root()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_hard_link_that_is_held_for_a_moment_is_still_refused() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let (_dir, home, folder) = setup();
+        fs::write(home.root().join("toy.db"), "x").unwrap();
+        let hard = folder.join("hard");
+        fs::hard_link(home.root().join("toy.db"), &hard).unwrap();
+        // Shared with nobody, as by a scanner.
+        let held = File::options().read(true).share_mode(0).open(&hard);
+        let held = held.unwrap();
+        let open = || files(&home).open_source("path", hard.to_str().unwrap(), |_, _| Ok(()));
+        let error = before_retry::call(move || drop(held), open).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::INVALID_INPUT, "{error}");
     }
 
     #[test]
