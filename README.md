@@ -33,6 +33,9 @@ the batch mode, the MCP server and the schemas follow from them.
   retry, and an exit code. Input errors name the field and never repeat what was sent.
 - **Files at the caller's paths.** `dodai::files` reads and writes them: absolute paths on a
   local disk only, never into the store, complete or not at all, and nothing replaced unasked.
+  `--out` puts the result of any call in a file by the same rules.
+- **Room for the product.** It can add commands of its own, and a client for a store on another
+  machine that every interface then uses.
 - **A store that looks after itself.** SQLite in WAL mode, migrations on opening, and
   a clear refusal of a file that belongs to another product or a newer version.
 
@@ -185,7 +188,8 @@ show the rest of the API.
 
 ## What it does not do
 
-- No network, no accounts and no encryption. The store is a file of its user.
+- No network, no accounts and no encryption. The store is a file of its user. A client for a store
+  on another machine comes from the product (`Product::remote`).
 - No HTTP interface. `Operation::paths` and `Operation::network` tell a server which operations
   it must not offer, or only with a stand-in for the file (`Files::stand_in`).
 - One machine. SQLite in WAL mode does not work on a network drive.

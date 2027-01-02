@@ -15,7 +15,8 @@ For agents that build a product on Dodai, and for those that change Dodai. The
 3. **Implement `Op`** for each operation and list it in the `Registry`.
 4. **Describe the product** in a `Product` and call `cli::main`.
 5. **Test through the public API**: `Engine::run` for the rules, one process test for the binary.
-   `testkit::repeated_names` has to find nothing in the `Registry`.
+   `testkit::repeated_words` has to find nothing in the `Product`, or `repeated_names` in the
+   `Registry` of a product without a command line.
 
 ### Operations
 
@@ -50,6 +51,21 @@ or create a path of the input in another way.
 - A server gives every call of an operation with a path a stand-in, a file of its own, also when
   no file came: `engine.call_in(&env, …)` with a copy of the `Env` whose `Files` has the
   `stand_in`. Without one the server would open the path that the caller named.
+
+- `Product::files` gives the same `Files` for a home, without a stand-in. `--out` uses it.
+
+### Commands and a remote store
+
+- `Product::commands` is for what is no operation, such as a command that serves the store. Its
+  function gets its arguments and `--home`. Use clap from `dodai::cli::clap`.
+- `Product::remote` is a client for a store on another machine. Dodai chooses it, and never a local
+  store in its place. The client:
+  - checks its settings in `open` and contacts nobody there;
+  - sends a call at most once, and says in the hint when a write may have taken effect;
+  - answers an operation that it does not offer with `Error::unknown_op` and a hint on where it works;
+  - never repeats the value of the variable, which can hold a password.
+- `ops`, `guide` and `schema` describe the program, so they list every operation. Say in the guide
+  which ones a remote store does not have.
 
 ### Outside an operation
 
