@@ -23,7 +23,8 @@ const CHECK_DEST: &str = "Check that you may write to this directory, that its d
 /// The files at the paths of callers, for the `Env` of a product with operations that take one.
 ///
 /// A path has to be absolute and on a local disk, and the home is protected: nothing is written
-/// into it, and its database is not read. A home that does not exist protects only its place.
+/// into it, and its database is not read. A home that does not exist protects only its place. When
+/// it cannot be told where the home or its database is, every path is refused.
 #[derive(Debug, Clone)]
 pub struct Files {
     /// The home of the store.
@@ -38,6 +39,10 @@ pub struct Files {
     ///
     /// It is trusted. Only a server sets it, to a file of its own, never to a path that came with a
     /// request. It has to set one for every operation with a path, also when no file came.
+    ///
+    /// Its directory has to be private to the server, because others could exchange the file there.
+    /// A write makes a new file that on Unix only its user can read. So open it by its path after
+    /// the call: a handle from before the call still has the file that was removed.
     pub stand_in: Option<PathBuf>,
 }
 
@@ -69,7 +74,11 @@ impl Files {
     /// Opens the regular file `path` for reading, but none of the store's database. `field` is the
     /// input field with the path.
     ///
-    /// `check_size` is the rule for its size in bytes; its first argument is `field`.
+    /// `check_size` is the rule for its size in bytes; its first argument is `field`. It is a first
+    /// check only. A file can grow, and some say 0 and have content, so limit what you read too,
+    /// with `Read::take`.
+    ///
+    /// On Windows a hard link outside the home to a file of the database is not recognised.
     pub fn open_source(
         &self,
         field: &str,
@@ -89,12 +98,8 @@ impl Files {
         }
         // Before it is opened as well: on Unix, closing any handle of a file drops all locks of
         // this process on it, SQLite's too, and another process could then write over its changes.
-        if self.is_database(&metadata, &canonical) {
-            return Err(Error::invalid_input(
-                field,
-                format!("`{field}` must not be a file of the store's database"),
-            )
-            .with_hint("Choose another file; the database is in use."));
+        if self.is_database(&canonical).map_err(unknown_home)? {
+            return Err(database_in_use(field, field));
         }
         check_size(field, metadata.len())?;
         File::open(source).map_err(unreadable)
@@ -103,9 +108,11 @@ impl Files {
     /// Creates the file `dest`, or `filename` in the directory `dest`, with what `write` writes.
     /// `field` is the input field with the path, beside a field `overwrite`.
     ///
-    /// The file appears under its name when it is complete. After an error there is no new file and
-    /// an old one is unchanged. Returns the path, with the separators of the platform. `filename`
-    /// must be a name that is safe on every system.
+    /// The content appears under its name when it is complete. Without `overwrite` an empty file
+    /// claims the name just before, and stays if the process is killed at that moment. After an
+    /// error there is no new file and an old one is unchanged. A file that is replaced hands its
+    /// Unix mode on. Returns the path, with the separators of the platform. `filename` must be a
+    /// name that is safe on every system.
     ///
     /// A stand-in is removed and created anew, and after an error there is none. `dest` and
     /// `overwrite` are then about a file of another machine and not judged, and `filename` is
@@ -134,9 +141,8 @@ impl Files {
             return Ok(filename.into());
         }
         let path = write_file(
-            self.home.root(),
+            self,
             &operation(field),
-            self.temporary,
             Path::new(dest),
             Some(filename),
             overwrite,
@@ -160,16 +166,7 @@ impl Files {
         force: bool,
         write: impl FnOnce(&mut File) -> Result<()>,
     ) -> Result<()> {
-        write_file(
-            self.home.root(),
-            &COMMAND_LINE,
-            self.temporary,
-            path,
-            None,
-            force,
-            write,
-        )
-        .map(drop)
+        write_file(self, &COMMAND_LINE, path, None, force, write).map(drop)
     }
 
     /// The error for a file that the `write` of `write_dest` could not write to, such as on a full
@@ -189,40 +186,86 @@ impl Files {
         write: impl FnOnce(&mut File) -> Result<()>,
     ) -> Result<()> {
         let unwritable = |error: io::Error| self.write_failed(field, &error);
+        // Before the file, so that it is dropped later: Windows does not remove an open file.
+        let mut unfinished = Unfinished(None);
         // A file that is opened as it is could be a link, and the content would go to its target.
         let mut file = retry_transient(|| match fs::remove_file(stand_in) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-            _ => File::create_new(stand_in),
+            _ => create_new(stand_in, Some(0o600)),
         })
         .map_err(unwritable)?;
-        let written = write(&mut file).and_then(|()| file.sync_all().map_err(unwritable));
-        // Windows does not remove an open file.
-        drop(file);
-        if written.is_err() {
-            remove(stand_in, |_| true);
-        }
-        written
+        unfinished.0 = Some(stand_in);
+        write(&mut file)?;
+        file.sync_all().map_err(unwritable)?;
+        unfinished.0 = None;
+        Ok(())
     }
 
-    /// Whether what has this metadata and canonical path is a file of the store's database.
-    fn is_database(&self, metadata: &Metadata, canonical: &Path) -> bool {
-        ["", "-wal", "-shm"].iter().any(|suffix| {
-            let file = self.home.root().join(format!("{}{suffix}", self.database));
-            is_same_file(metadata, canonical, &file)
-        })
+    /// Whether this resolved path leads to a file of the store's database or to the place of one.
+    fn is_database(&self, path: &Path) -> io::Result<bool> {
+        let database = self.home.root().join(self.database);
+        // The home can have a link to the database. SQLite then keeps the other files beside the
+        // real one, or beside the link, depending on the system.
+        for base in [place(&database)?, database] {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let mut file = base.clone().into_os_string();
+                file.push(suffix);
+                if is_same_file(path, &place(Path::new(&file))?) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// The path of an unfinished file, if there is one. It is removed on drop, also by a panic.
+struct Unfinished<'a>(Option<&'a Path>);
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        if let Some(path) = self.0 {
+            remove(path, |_| true);
+        }
+    }
+}
+
+/// Creates a file, on Unix with at most this mode from the first moment.
+fn create_new(path: &Path, mode: Option<u32>) -> io::Result<File> {
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    options.open(path)
+}
+
+/// The permissions of what is at a path, which its replacement gets. Only Unix has them.
+fn mode_of(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    return fs::metadata(path)
+        .ok()
+        .map(|found| std::os::unix::fs::PermissionsExt::mode(&found.permissions()) & 0o777);
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
     }
 }
 
 /// Creates the file `path` or, when that is a directory, `filename` in it.
 fn write_file(
-    home: &Path,
+    files: &Files,
     caller: &Caller<'_>,
-    temporary: &str,
     path: &Path,
     filename: Option<&str>,
     overwrite: bool,
     write: impl FnOnce(&mut File) -> Result<()>,
 ) -> Result<PathBuf> {
+    let home = files.home.root();
     let mut target = absolute(caller.field, path)?.to_owned();
     let last = path.as_os_str().as_encoded_bytes().last();
     if target.is_dir() {
@@ -258,40 +301,43 @@ fn write_file(
     if !parent.join("").is_dir() {
         return Err(no_directory(home, caller, parent));
     }
-    // A client of a remote store has no store that this could protect.
-    let root = match home.canonicalize() {
-        Ok(root) => Some(root),
-        // A file at the place of the home, or above it, would be in the way of a later store.
-        Err(error) if error.kind() == ErrorKind::NotFound && home.starts_with(&target) => {
-            return Err(inside_home(caller));
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(unwritable(error)),
-    };
     let directory = parent.canonicalize().map_err(unwritable)?;
-    if root.is_some_and(|root| directory.starts_with(root)) {
+    let resolved = directory.join(target.file_name().unwrap_or_default());
+    let root = place(home).map_err(unknown_home)?;
+    // A client of a remote store has no store that this could protect. But a file at the place of
+    // its home, or above it, would be in the way of a later store.
+    if is_within(&resolved, &root) || is_within(&root, &resolved) {
         return Err(inside_home(caller));
+    }
+    if files.is_database(&resolved).map_err(unknown_home)? {
+        return Err(database_in_use(caller.field, caller.name));
     }
     refuse_non_file(caller, &target)?;
 
-    let temp_name = format!("{temporary}{}.tmp", Uuid::now_v7());
+    let temp_name = format!("{}{}.tmp", files.temporary, Uuid::now_v7());
     let temp = parent.join(&temp_name);
-    let mut file = File::create_new(&temp).map_err(unwritable)?;
-    let written = if shows_in_home(home, &directory, &temp_name) {
-        Err(inside_home(caller))
-    } else {
-        // Only now, so that a file of the store is not reported as one that can be replaced.
-        check_existing(caller, &target, overwrite)
-            .and_then(|()| write(&mut file))
-            .and_then(|()| file.sync_all().map_err(unwritable))
-    };
-    // Windows neither renames nor removes an open file.
-    drop(file);
-    let placed = written.and_then(|()| place(caller, &temp, &target, overwrite));
-    if placed.is_err() {
-        remove(&temp, |_| true);
+    let mode = if overwrite { mode_of(&target) } else { None };
+    // Before the file, so that it is dropped later: Windows does not remove an open file.
+    let mut unfinished = Unfinished(None);
+    let mut file = create_new(&temp, mode).map_err(unwritable)?;
+    unfinished.0 = Some(&temp);
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        // The umask may have taken rights away. Without them the file is only more private.
+        let all = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        let _ = file.set_permissions(all);
     }
-    placed.map(|()| target)
+    if shows_in_home(home, &directory, &temp_name) {
+        return Err(inside_home(caller));
+    }
+    // Only now, so that a file of the store is not reported as one that can be replaced.
+    check_existing(caller, &target, overwrite)?;
+    write(&mut file)?;
+    file.sync_all().map_err(unwritable)?;
+    // Windows does not rename an open file.
+    drop(file);
+    place_file(caller, &temp, &target, overwrite)?;
+    Ok(target)
 }
 
 /// Whether `target` names a Windows device namespace path such as `C:\dir\NUL`.
@@ -384,7 +430,7 @@ fn check_existing(caller: &Caller<'_>, target: &Path, overwrite: bool) -> Result
 }
 
 /// Gives a finished file its name.
-fn place(caller: &Caller<'_>, temp: &Path, target: &Path, overwrite: bool) -> Result<()> {
+fn place_file(caller: &Caller<'_>, temp: &Path, target: &Path, overwrite: bool) -> Result<()> {
     let refused = |error: io::Error| match error.kind() {
         ErrorKind::AlreadyExists if !overwrite => file_exists(caller),
         _ => failed("write", caller.name, &error).with_hint(CHECK_DEST),
@@ -434,18 +480,72 @@ fn is_claim(metadata: &Metadata) -> bool {
     metadata.is_file() && metadata.len() == 0
 }
 
-#[cfg(unix)]
-fn is_same_file(metadata: &Metadata, _canonical: &Path, other: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
+/// Whether two resolved paths are the same place, or on Unix lead to the same file: a hard link
+/// and a second mount do not show in the path.
+fn is_same_file(path: &Path, other: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
 
-    // Unlike the path, this also shows a hard link and a second mount.
-    fs::metadata(other)
-        .is_ok_and(|other| (other.dev(), other.ino()) == (metadata.dev(), metadata.ino()))
+        let identity = |path| fs::metadata(path).map(|found| (found.dev(), found.ino()));
+        if let (Ok(one), Ok(two)) = (identity(path), identity(other))
+            && one == two
+        {
+            return true;
+        }
+    }
+    folded(path) == folded(other)
 }
 
-#[cfg(not(unix))]
-fn is_same_file(_metadata: &Metadata, canonical: &Path, other: &Path) -> bool {
-    other.canonicalize().is_ok_and(|other| other == canonical)
+/// Whether the resolved path `inner` is `outer` or below it.
+fn is_within(inner: &Path, outer: &Path) -> bool {
+    folded(inner).starts_with(folded(outer))
+}
+
+/// A resolved path as it is compared: Windows ignores the case of names, also of those that do not
+/// exist yet and so have no case of their own.
+fn folded(path: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return path.to_string_lossy().to_lowercase().into();
+    }
+    path.to_owned()
+}
+
+/// Where a path leads, also when it does not exist: its nearest ancestor that exists without links,
+/// and the rest with `..` resolved.
+fn place(path: &Path) -> io::Result<PathBuf> {
+    for ancestor in path.ancestors() {
+        let mut resolved = match retry_transient(|| ancestor.canonicalize()) {
+            Ok(resolved) => resolved,
+            // What is there is a link to nowhere, and a later file could be anywhere.
+            Err(error)
+                if error.kind() != ErrorKind::NotFound
+                    || fs::symlink_metadata(ancestor).is_ok_and(|found| found.is_symlink()) =>
+            {
+                return Err(error);
+            }
+            Err(_) => continue,
+        };
+        let rest = path.strip_prefix(ancestor).unwrap_or(Path::new(""));
+        let mut goes_up = false;
+        for component in rest.components() {
+            match component {
+                Component::ParentDir => {
+                    goes_up = true;
+                    resolved.pop();
+                }
+                Component::Normal(name) => resolved.push(name),
+                _ => {}
+            }
+        }
+        // Beside what does not exist there can be something that does.
+        return if goes_up {
+            place(&resolved)
+        } else {
+            Ok(resolved)
+        };
+    }
+    Err(ErrorKind::NotFound.into())
 }
 
 /// Whether what has this metadata and canonical path is a regular file.
@@ -472,20 +572,20 @@ fn is_on_disk(path: &Path) -> bool {
 /// Whether the new file `name` in `directory` is also found in the home.
 ///
 /// A share or a mount gives a directory a second path, which its text does not show. One that
-/// starts at the home, at a directory in it or one level deeper is noticed.
+/// starts at the home, at a directory in it or one level deeper is noticed, and everything below.
 fn shows_in_home(home: &Path, directory: &Path, name: &str) -> bool {
     let mut starts = directories(home);
     let deeper: Vec<_> = starts.iter().flat_map(|start| directories(start)).collect();
+    starts.extend(deeper);
     starts.push(home.to_owned());
-    let in_start = directory
+    directory
         .ancestors()
         .filter_map(|ancestor| directory.strip_prefix(ancestor).ok())
         .any(|rest| {
             starts
                 .iter()
                 .any(|start| start.join(rest).join(name).exists())
-        });
-    in_start || deeper.iter().any(|start| start.join(name).exists())
+        })
 }
 
 /// The directories in a directory and the links, which can lead to one.
@@ -516,6 +616,22 @@ fn inside_home(caller: &Caller<'_>) -> Error {
         ),
     )
     .with_hint("Choose a directory outside of it.")
+}
+
+fn database_in_use(field: &str, name: &str) -> Error {
+    Error::invalid_input(
+        field,
+        format!("`{name}` must not be a file of the store's database"),
+    )
+    .with_hint("Choose another file; the database is in use.")
+}
+
+/// Nothing is read or written when it is not known what to protect.
+fn unknown_home(error: io::Error) -> Error {
+    Error::io(format!(
+        "the place of the store cannot be looked up: {error}"
+    ))
+    .with_hint("Check the directory that is set for the store, and that its disk is there.")
 }
 
 /// The error for a directory that does not exist, which nobody should create in the store.
@@ -808,6 +924,34 @@ mod tests {
             }
         }
         assert!(!above.exists());
+        // Other ways to write the same place.
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        let mut others = vec![
+            (home.clone(), dir.path().join("sub").join("..").join("gone")),
+            // `a` does not exist either, and `sub` does.
+            (
+                self::home(dir.path().join("a").join("..").join("sub").join("gone")),
+                dir.path().join("sub").join("gone"),
+            ),
+        ];
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(dir.path().join("sub"), &link).unwrap();
+            let below = self::home(link.join("gone").join("home"));
+            others.push((below, dir.path().join("sub").join("gone")));
+            // The link is found only after the `..` beside what does not exist.
+            let up = self::home(dir.path().join("a").join("..").join("link").join("gone"));
+            others.push((up, dir.path().join("sub").join("gone")));
+        }
+        if cfg!(windows) {
+            others.push((home.clone(), dir.path().join("GONE")));
+        }
+        for (home, path) in others {
+            let error = write_out(&home, &path, true, |_| panic!("called")).unwrap_err();
+            assert_eq!(error.code(), ErrorCode::INVALID_INPUT, "{path:?}");
+            assert!(!path.exists());
+        }
         // A name that only begins the same is another place.
         write_out(&home, &dir.path().join("go"), false, |_| Ok(())).unwrap();
     }
@@ -828,6 +972,25 @@ mod tests {
             assert_eq!(error.code(), ErrorCode::IO);
         }
         assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_home_that_is_a_link_to_nowhere_cannot_be_judged() {
+        let (dir, _, folder) = setup();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(folder.join("gone"), &link).unwrap();
+        let home = self::home(link);
+        let source = folder.join("a");
+        fs::write(&source, "a").unwrap();
+        for path in [folder.join("gone"), folder.join("other")] {
+            let error = write_out(&home, &path, true, |_| panic!("called")).unwrap_err();
+            assert_eq!(error.code(), ErrorCode::IO);
+            assert!(error.hint().unwrap().contains("set for the store"));
+        }
+        let text = source.to_str().unwrap();
+        let error = files(&home).open_source("path", text, |_, _| Ok(()));
+        assert_eq!(error.unwrap_err().code(), ErrorCode::IO);
     }
 
     #[test]
@@ -855,7 +1018,7 @@ mod tests {
     fn a_failed_rename_gives_the_name_back() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("a.txt");
-        let error = place(
+        let error = place_file(
             &operation("dest"),
             &dir.path().join("missing"),
             &target,
@@ -884,7 +1047,7 @@ mod tests {
         let deep = fan_out.join("1").join("2");
         fs::create_dir_all(&deep).unwrap();
         fs::write(deep.join("deep"), "").unwrap();
-        for inside in ["home/shelves/ab/1/2", "shelves/ab/1/2", "ab/1/2"] {
+        for inside in ["home/shelves/ab/1/2", "shelves/ab/1/2", "ab/1/2", "1/2"] {
             assert!(shows_in_home(home.root(), &mount.join(inside), "deep"));
         }
         assert!(shows_in_home(home.root(), &mount, "new"));
@@ -1036,7 +1199,7 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::PermissionDenied);
         before_retry::call(
             move || drop(open),
-            || place(&operation("dest"), &temp, &target, false),
+            || place_file(&operation("dest"), &temp, &target, false),
         )
         .unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new");
@@ -1055,7 +1218,7 @@ mod tests {
             let open = open_without_delete(&dir.path().join(held));
             before_retry::call(
                 move || drop(open),
-                || place(&operation("dest"), &temp, &target, overwrite),
+                || place_file(&operation("dest"), &temp, &target, overwrite),
             )
             .unwrap();
             assert_eq!(fs::read(&target).unwrap(), b"new");
@@ -1123,8 +1286,11 @@ mod tests {
         let temp = dir.path().join("temp");
         fs::write(&temp, "new").unwrap();
         let _open = open_without_delete(&temp);
-        let error = before_retry::call(|| (), || place(&operation("dest"), &temp, &target, false))
-            .unwrap_err();
+        let error = before_retry::call(
+            || (),
+            || place_file(&operation("dest"), &temp, &target, false),
+        )
+        .unwrap_err();
         assert_eq!(error.code(), ErrorCode::IO);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
     }
@@ -1147,7 +1313,7 @@ mod tests {
                 fs::write(claim, "theirs").unwrap();
                 drop(open);
             };
-            let export = || place(&operation("dest"), &temp, &target, false);
+            let export = || place_file(&operation("dest"), &temp, &target, false);
             let error = before_retry::call(replace, export).unwrap_err();
             assert_eq!(error.details()["reason"], "file_exists");
             assert_eq!(fs::read(&target).unwrap(), b"theirs");

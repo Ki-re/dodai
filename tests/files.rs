@@ -58,14 +58,15 @@ impl Op<Files> for PaperKeep {
     type Prepared = String;
 
     fn prepare(files: &Files, input: &KeepInput) -> Result<String> {
-        let mut file = files.open_source("path", &input.path, |field, bytes| {
+        let file = files.open_source("path", &input.path, |field, bytes| {
             if bytes > MAX_BYTES {
                 return Err(Error::invalid_input(field, "the file is too large"));
             }
             Ok(())
         })?;
         let mut text = String::new();
-        file.read_to_string(&mut text)
+        file.take(MAX_BYTES)
+            .read_to_string(&mut text)
             .map_err(|error| Error::io(format!("cannot read the file: {error}")))?;
         Ok(text)
     }
@@ -630,6 +631,139 @@ fn a_write_does_not_follow_a_link_at_the_stand_in() {
         assert!(fs::symlink_metadata(&stand_in).unwrap().is_file());
         assert_eq!(fs::read_to_string(&stand_in).unwrap(), "x");
         fs::remove_file(&stand_in).unwrap();
+    }
+}
+
+/// Links to a file; false when this user of Windows may not.
+fn link_file(link: &Path, file: &Path) -> bool {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(file, link).is_ok();
+    #[cfg(windows)]
+    return std::os::windows::fs::symlink_file(file, link).is_ok();
+}
+
+#[test]
+fn a_database_that_the_home_links_to_is_protected() {
+    let home = TestHome::new();
+    let data = TempDir::new().unwrap();
+    let real = data.path().join("folder.db");
+    fs::write(&real, "").unwrap();
+    if !link_file(&home.path().join("folder.db"), &real) {
+        assert_eq!(std::env::consts::OS, "windows", "a link can be created");
+        return;
+    }
+    let setup = Setup {
+        engine: open(&home),
+        home,
+        dir: TempDir::new().unwrap(),
+    };
+    setup.paper("a.txt", "x");
+    let beside = |suffix: &str| data.path().join(format!("folder.db{suffix}"));
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let path = beside(suffix);
+        for overwrite in [false, true] {
+            let result = setup.copy(text(&path), overwrite);
+            refused(result, "invalid_input", "dest", &[&path]);
+        }
+        let out = setup
+            .engine
+            .env()
+            .write_out(&path, true, |_| panic!("called"));
+        refused(out, "invalid_input", "out", &[&path]);
+        if path.exists() {
+            refused(setup.keep(text(&path)), "invalid_input", "path", &[&path]);
+        }
+    }
+    assert!(!beside("-journal").exists());
+    // Only its files are protected, not what is beside them.
+    setup.copy(text(&beside(".txt")), false).unwrap();
+    open(&setup.home);
+}
+
+#[test]
+fn a_panic_during_the_write_leaves_nothing() {
+    let setup = Setup::new();
+    let old = setup.file("old.txt", "old");
+    let stand_in = Files {
+        stand_in: Some(setup.path("stand-in")),
+        ..setup.engine.env().clone()
+    };
+    for files in [setup.engine.env(), &stand_in] {
+        let write = std::panic::AssertUnwindSafe(|| {
+            files.write_dest("dest", text(&old), "a.txt", true, |_| panic!("on purpose"))
+        });
+        assert!(std::panic::catch_unwind(write).is_err());
+        assert_eq!(setup.names(), ["old.txt"]);
+    }
+    assert_eq!(fs::read_to_string(old).unwrap(), "old");
+}
+
+#[cfg(unix)]
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_written_stand_in_is_a_new_file_that_only_its_user_reads() {
+    let setup = Setup::new();
+    let path = setup.path("stand-in");
+    let files = Files {
+        stand_in: Some(path.clone()),
+        ..setup.engine.env().clone()
+    };
+    for before in [None, Some(0o600), Some(0o666)] {
+        let mut old = before.map(|mode| {
+            setup.file("stand-in", "");
+            set_mode(&path, mode);
+            File::open(&path).unwrap()
+        });
+        let write = |file: &mut File| {
+            // From the start, not only when it is complete.
+            assert_eq!(mode(&path), 0o600);
+            file.write_all(b"x").unwrap();
+            Ok(())
+        };
+        files
+            .write_dest("dest", "a", "a.txt", false, write)
+            .unwrap();
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "x");
+        // As documented: a handle from before the call has the file that was removed.
+        if let Some(old) = &mut old {
+            assert_eq!(old.read(&mut [0]).unwrap(), 0);
+        }
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replaced_file_hands_its_mode_on() {
+    let setup = Setup::new();
+    let dest = setup.file("b.txt", "old");
+    for before in [0o600, 0o640, 0o666, 0o400] {
+        set_mode(&dest, before);
+        let write = |_: &mut File| {
+            let names = setup.names();
+            let unfinished = names.iter().find(|name| name.starts_with(".folder-"));
+            assert_eq!(mode(&setup.path(unfinished.unwrap())), before);
+            Ok(())
+        };
+        let files = setup.engine.env();
+        files
+            .write_dest("dest", text(&dest), "a.txt", true, write)
+            .unwrap();
+        assert_eq!(mode(&dest), before);
     }
 }
 
