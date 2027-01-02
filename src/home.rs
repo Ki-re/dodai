@@ -134,4 +134,12 @@ mod tests {
         let home = Home::resolve(Some(PathBuf::from("a")), PLACE).unwrap();
         assert_eq!(home.root(), std::path::absolute("a").unwrap());
     }
+
+    // Elsewhere only a working directory that is gone fails, and a test must not change it.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_that_cannot_be_absolute_is_an_io_error() {
+        let error = Home::resolve(Some(PathBuf::from("a\0b")), PLACE).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::IO);
+    }
 }

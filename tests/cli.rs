@@ -8,14 +8,17 @@ mod toys;
 
 use std::fs;
 use std::io::Write as _;
+use std::path::Path;
 use std::process::Stdio;
 
-use dodai::testkit::TestHome;
-use dodai::testkit::process::collect;
+use dodai::cli::{Product, ProductCommand, clap};
+use dodai::op::Paths;
+use dodai::testkit::process::{collect, finish};
+use dodai::testkit::{TestHome, repeated_words};
 use serde_json::{Value, json};
 
 use common::{add, count, run, run_with_stdin, shelf};
-use toys::shelf_registry;
+use toys::{SHELF, WHERE, shelf_registry};
 
 #[test]
 fn describing_the_operations_opens_no_store() {
@@ -25,13 +28,15 @@ fn describing_the_operations_opens_no_store() {
 
     let ops = run(&home, &["ops"]);
     assert_eq!(ops.exit, 0);
-    for (operation, kind) in registry.iter().zip(["W", "R", "W!", "W-", "R", "R"]) {
+    for (operation, kind) in registry.iter().zip(["W", "R", "W!", "W-", "R", "R", "W"]) {
         let line = ops
             .stdout
             .lines()
             .find(|line| line.starts_with(operation.name))
             .unwrap();
         assert_eq!(line.split_whitespace().nth(1), Some(kind), "{line}");
+        let has_paths = line.split_whitespace().nth(2) == Some("paths");
+        assert_eq!(has_paths, operation.paths != Paths::None, "{line}");
 
         let schema = run(&home, &["schema", operation.name]);
         assert!(schema.stdout.is_ascii());
@@ -52,6 +57,88 @@ fn describing_the_operations_opens_no_store() {
     assert!(help.stdout.contains("SHELF_HOME"));
     assert_eq!(run(&home, &["--version"]).stdout, "shelf 1.2.3\n");
     assert!(!home.exists());
+}
+
+#[test]
+fn a_command_of_the_product_gets_its_arguments_and_the_home() {
+    let test = TestHome::new();
+    let home = test.path();
+    let other = TestHome::new();
+    let path = other.path().to_str().unwrap();
+    let plain = json!({"home": home, "port": 7, "actor": null});
+    assert_eq!(run(home, &["where"]).json(), plain);
+    let given = json!({"home": path, "port": 9, "actor": "b"});
+    for arguments in [
+        &["where", "--port", "9", "--actor", "b", "--home", path][..],
+        &["--home", path, "--actor", "b", "where", "--port", "9"],
+        &[
+            "--actor", "a", "where", "--home", path, "--actor", "b", "--port=9",
+        ],
+    ] {
+        assert_eq!(run(home, arguments).json(), given, "{arguments:?}");
+    }
+    // It opens no store unless it does so itself.
+    assert_eq!(fs::read_dir(home).unwrap().count(), 0);
+
+    let error = run(home, &["where", "--port", "many"]).error(2, "invalid_input");
+    assert_eq!(error["details"]["field"], "arguments");
+    let hint = error["hint"].as_str().unwrap();
+    assert!(hint.contains("`shelf <command> --help`"), "{hint}");
+    let none = home.join("none");
+    run(&none, &["where"]).error(1, "io");
+
+    assert!(
+        run(home, &["--help"])
+            .stdout
+            .contains("Print where the store is")
+    );
+    let help = run(home, &["where", "--help"]);
+    assert_eq!((help.exit, help.stderr.as_str()), (0, ""));
+    for flag in ["--port <PORT>", "--home <DIR>", "--actor <NAME>"] {
+        assert!(help.stdout.contains(flag), "{help:?}");
+    }
+    // `SHELF_STORE` is for operations; the command gets only `--home`.
+    let default = "[default: SHELF_HOME, else ~/.shelf]";
+    assert!(help.stdout.contains(default), "{help:?}");
+}
+
+#[test]
+fn a_word_for_two_things_is_found() {
+    const fn named(command: fn() -> clap::Command) -> ProductCommand {
+        ProductCommand { command, ..WHERE }
+    }
+    assert!(repeated_words(&SHELF).is_empty());
+    static COMMANDS: [ProductCommand; 6] = [
+        WHERE,
+        named(|| clap::Command::new("ops")),
+        named(|| clap::Command::new("help")),
+        named(|| clap::Command::new("item_add")),
+        named(|| clap::Command::new("new").alias("batch")),
+        WHERE,
+    ];
+    let product = Product {
+        commands: &COMMANDS,
+        remote: None,
+        ..SHELF
+    };
+    let mut repeated = repeated_words(&product);
+    repeated.sort();
+    assert_eq!(repeated, ["batch", "help", "item_add", "ops", "where"]);
+
+    // An argument in the place of one that is added to every command, by its id and by its flag.
+    static ARGUMENTS: [ProductCommand; 2] = [
+        named(|| clap::Command::new("a").arg(clap::Arg::new("home").long("place"))),
+        named(|| {
+            let actor = clap::Arg::new("name").long("actor");
+            clap::Command::new("b").subcommand(clap::Command::new("c").arg(actor))
+        }),
+    ];
+    let product = Product {
+        commands: &ARGUMENTS,
+        remote: None,
+        ..SHELF
+    };
+    assert_eq!(repeated_words(&product), ["--home", "--actor"]);
 }
 
 #[test]
@@ -77,6 +164,7 @@ fn bad_arguments_name_the_field() {
         (&["item_add", "name=a", "name=b"], "name"),
         (&["item_add", "name"], "arguments"),
         (&["item_add", "--colour"], "arguments"),
+        (&["item_add", "name=a", "--force"], "arguments"),
         (
             &["item_add", "--json", "{}", "--json-file", "x"],
             "arguments",
@@ -153,6 +241,29 @@ fn a_repeated_call_with_the_same_key_is_replayed() {
     assert_eq!(count(home), 1);
 }
 
+/// The error of a call that reads its input from stdin and whose stdout nobody reads.
+fn lose_result(home: &Path, arguments: &[&str]) -> Value {
+    let mut child = shelf(home)
+        .args(arguments)
+        .args(["--json", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // It waits for its input, so nobody reads its stdout any more when it writes.
+    drop(child.stdout.take());
+    child.stdin.take().unwrap().write_all(b"{}").unwrap();
+    collect(child).error(1, "io")
+}
+
+#[test]
+fn a_lost_result_of_a_read_has_no_effect_to_report() {
+    let test = TestHome::new();
+    let error = lose_result(test.path(), &["item_count"]);
+    assert_eq!(error.get("hint"), None, "{error}");
+}
+
 #[test]
 fn a_lost_result_is_got_again_with_the_key_only() {
     let test = TestHome::new();
@@ -164,18 +275,7 @@ fn a_lost_result_is_got_again_with_the_key_only() {
         ("name=field", &field[..], "same idempotency_key"),
         ("name=none", &[], "do not repeat it"),
     ] {
-        let mut command = shelf(home);
-        command.args(["item_add", "--json", "-", name]).args(key);
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        // It waits for its input, so nobody reads its stdout any more when it writes.
-        drop(child.stdout.take());
-        child.stdin.take().unwrap().write_all(b"{}").unwrap();
-        let error = collect(child).error(1, "io");
+        let error = lose_result(home, &[&["item_add", name], key].concat());
         let hint = error["hint"].as_str().unwrap();
         assert!(hint.contains("did take effect"), "{hint}");
         assert!(hint.contains(hinted), "{hint}");
@@ -231,6 +331,7 @@ fn help_for_an_operation_and_an_empty_name_have_hints() {
     let test = TestHome::new();
     for (arguments, hinted) in [
         (&["help", "item_add"][..], "`shelf <operation> --help`"),
+        (&["help", "nothing"], "`shelf <command> --help`"),
         (&["item_add", "name= "], "Send the name"),
     ] {
         let error = run(test.path(), arguments).error(2, "invalid_input");
@@ -252,7 +353,7 @@ fn flags_win_over_the_environment_and_the_later_flag_over_the_earlier() {
         if let Some(variable) = variable {
             command.env("SHELF_ACTOR", variable);
         }
-        dodai::testkit::process::finish(&mut command).json()["added_by"].take()
+        finish(&mut command).json()["added_by"].take()
     };
     let (a, b) = (&["--actor", "a"][..], &["--actor", "b"][..]);
     assert_eq!(actor(&[], &[], Some("env")), "env");

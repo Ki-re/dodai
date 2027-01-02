@@ -23,7 +23,8 @@ fn binary() -> PathBuf {
 /// A call of `shelf` on this store, without what the environment of the tester says.
 pub fn shelf(home: &Path) -> Command {
     let mut command = Command::new(binary());
-    command.env_remove("SHELF_ACTOR").env("SHELF_HOME", home);
+    command.env_remove("SHELF_ACTOR").env_remove("SHELF_STORE");
+    command.env("SHELF_HOME", home);
     command
 }
 

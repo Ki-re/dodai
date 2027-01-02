@@ -33,6 +33,9 @@ the batch mode, the MCP server and the schemas follow from them.
   retry, and an exit code. Input errors name the field and never repeat what was sent.
 - **Files at the caller's paths.** `dodai::files` reads and writes them: absolute paths on a
   local disk only, never into the store, complete or not at all, and nothing replaced unasked.
+  `--out` puts the result of any call in a file by the same rules.
+- **Room for the product.** It can add commands of its own, and a client for a store on another
+  machine that every interface then uses.
 - **A store that looks after itself.** SQLite in WAL mode, migrations on opening, and
   a clear refusal of a file that belongs to another product or a newer version.
 
@@ -45,8 +48,9 @@ use std::{process::ExitCode, sync::LazyLock};
 
 use dodai::cli::{self, Product};
 use dodai::database::{Database, Schema};
+use dodai::files::Files;
 use dodai::home::{Home, Place};
-use dodai::op::{Idempotency, Op, OpKind, Operation, Registry};
+use dodai::op::{Idempotency, Op, OpKind, Operation, Paths, Registry};
 use dodai::{Engine, Result, Tx, idempotency, ids, validate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -91,6 +95,7 @@ impl Op<Env> for NoteAdd {
     const NAME: &'static str = "note_add";
     const DESCRIPTION: &'static str = "Keep a note for later sessions.";
     const KIND: OpKind = OpKind::Write { idempotency: Idempotency::Optional };
+    const PATHS: Paths = Paths::None;
     type Input = NoteAddInput;
     type Output = NoteAddOutput;
     type Prepared = ();
@@ -118,6 +123,11 @@ fn open(home: &Home) -> Result<Engine<Env>> {
     Ok(Engine::new(database, Env, registry()))
 }
 
+/// The rules for a file of `--out`: not in the store, and how an unfinished one is named.
+fn files(home: Home) -> Files {
+    Files { home, database: "jot.db", temporary: ".jot-", stand_in: None }
+}
+
 static PRODUCT: Product<Env> = Product {
     name: "jot",
     version: "0.1.0",
@@ -128,6 +138,9 @@ static PRODUCT: Product<Env> = Product {
     guide: "Keep what the next session has to know with note_add.\n",
     registry,
     open,
+    files,
+    commands: &[],
+    remote: None,
 };
 
 fn main() -> ExitCode {
@@ -142,6 +155,7 @@ jot ops                                        # the operations
 jot schema note_add                            # input and output of one
 jot note_add text="Ask about the lamp"         # one call, JSON on stdout
 jot note_add --json -                          # the input object from stdin
+jot note_add text="Dust it" --out note.json    # the result to a file
 jot batch                                      # one call per line of stdin
 jot mcp                                        # an MCP server on stdin and stdout
 jot guide                                      # how agents should use it
@@ -175,7 +189,8 @@ show the rest of the API.
 
 ## What it does not do
 
-- No network, no accounts and no encryption. The store is a file of its user.
+- No network, no accounts and no encryption. The store is a file of its user. A client for a store
+  on another machine comes from the product (`Product::remote`).
 - No HTTP interface. `Operation::paths` and `Operation::network` tell a server which operations
   it must not offer, or only with a stand-in for the file (`Files::stand_in`).
 - One machine. SQLite in WAL mode does not work on a network drive.

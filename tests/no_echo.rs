@@ -187,6 +187,25 @@ fn the_command_line_does_not_repeat_arguments() {
 }
 
 #[test]
+fn the_command_line_does_not_repeat_the_path_of_out() {
+    let test = TestHome::new();
+    let files = TestHome::new();
+    let taken = files.path().join(SENT);
+    std::fs::write(&taken, "").unwrap();
+    let missing = files.path().join("missing").join(SENT);
+    let inside = test.path().join(SENT);
+    for (path, exit, code) in [
+        (taken, 4, "conflict"),
+        (missing, 1, "io"),
+        (inside, 2, "invalid_input"),
+    ] {
+        let arguments = ["item_count", "--out", path.to_str().unwrap()];
+        let error = run(test.path(), &arguments).error(exit, code);
+        assert_clean(&error.to_string());
+    }
+}
+
+#[test]
 fn the_command_line_does_not_repeat_broken_json() {
     let test = TestHome::new();
     let home = test.path();
