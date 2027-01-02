@@ -3,6 +3,13 @@
 Products pin a tag. Until 1.0 a breaking change raises the second number; what a product has
 to change is marked **Breaking**.
 
+## 0.2.1
+
+Added:
+
+- `Files::write_private_dest` writes a file that on Unix only the user can read from the moment it is
+  created, such as a copy of the store.
+
 ## 0.2.0
 
 A store written with 0.1.0 opens unchanged, and the calls with a key that it remembers are
