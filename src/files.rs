@@ -125,6 +125,32 @@ impl Files {
         overwrite: bool,
         write: impl FnOnce(&mut File) -> Result<()>,
     ) -> Result<PathBuf> {
+        self.write_to(field, dest, filename, overwrite, false, write)
+    }
+
+    /// Like `write_dest`, for a file with private data such as a copy of the store: on Unix only
+    /// the user can read it, from the moment it is created, also when it replaces a file that
+    /// others could read. On Windows the directory decides.
+    pub fn write_private_dest(
+        &self,
+        field: &str,
+        dest: &str,
+        filename: &str,
+        overwrite: bool,
+        write: impl FnOnce(&mut File) -> Result<()>,
+    ) -> Result<PathBuf> {
+        self.write_to(field, dest, filename, overwrite, true, write)
+    }
+
+    fn write_to(
+        &self,
+        field: &str,
+        dest: &str,
+        filename: &str,
+        overwrite: bool,
+        is_private: bool,
+        write: impl FnOnce(&mut File) -> Result<()>,
+    ) -> Result<PathBuf> {
         // Joined to a directory, another name could lead out of it.
         let mut parts = Path::new(filename).components();
         let is_name = matches!(
@@ -146,6 +172,7 @@ impl Files {
             Path::new(dest),
             Some(filename),
             overwrite,
+            is_private,
             write,
         )?;
         if cfg!(windows) {
@@ -166,7 +193,7 @@ impl Files {
         force: bool,
         write: impl FnOnce(&mut File) -> Result<()>,
     ) -> Result<()> {
-        write_file(self, &COMMAND_LINE, path, None, force, write).map(drop)
+        write_file(self, &COMMAND_LINE, path, None, force, false, write).map(drop)
     }
 
     /// The error for a file that the `write` of `write_dest` could not write to, such as on a full
@@ -263,6 +290,7 @@ fn write_file(
     path: &Path,
     filename: Option<&str>,
     overwrite: bool,
+    is_private: bool,
     write: impl FnOnce(&mut File) -> Result<()>,
 ) -> Result<PathBuf> {
     let home = files.home.root();
@@ -316,7 +344,13 @@ fn write_file(
 
     let temp_name = format!("{}{}.tmp", files.temporary, Uuid::now_v7());
     let temp = parent.join(&temp_name);
-    let mode = if overwrite { mode_of(&target) } else { None };
+    let mode = if is_private {
+        Some(0o600)
+    } else if overwrite {
+        mode_of(&target)
+    } else {
+        None
+    };
     // Before the file, so that it is dropped later: Windows does not remove an open file.
     let mut unfinished = Unfinished(None);
     let mut file = create_new(&temp, mode).map_err(unwritable)?;

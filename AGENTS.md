@@ -47,7 +47,7 @@ Every operation says with `PATHS` whether it takes a path, because a server reli
 does uses `files::Files`, which the `Env` holds. Never open
 or create a path of the input in another way.
 
-- `open_source` in `prepare`, `write_dest` in `run`. An operation that writes a file has the
+- `open_source` in `prepare`, `write_dest` in `run`, or `write_private_dest` for private data. An operation that writes a file has the
   input field `overwrite`. The `write` of `write_dest` maps its errors with `write_failed`.
 - Its errors name the field, not the path or the file. Errors about the content do the same.
 - `check_size` is only a first check, because a file can grow or say a wrong size. Limit what you

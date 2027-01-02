@@ -767,6 +767,44 @@ fn a_replaced_file_hands_its_mode_on() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_private_file_is_private_while_it_is_written() {
+    let setup = Setup::new();
+    let dest = setup.path("b.txt");
+    for before in [None, Some(0o644), Some(0o600)] {
+        if let Some(before) = before {
+            setup.file("b.txt", "old");
+            set_mode(&dest, before);
+        }
+        let write = |file: &mut File| {
+            let names = setup.names();
+            let unfinished = names.iter().find(|name| name.starts_with(".folder-"));
+            assert_eq!(mode(&setup.path(unfinished.unwrap())), 0o600);
+            file.write_all(b"secret").unwrap();
+            Ok(())
+        };
+        let files = setup.engine.env();
+        files
+            .write_private_dest("dest", text(&dest), "a.txt", before.is_some(), write)
+            .unwrap();
+        assert_eq!(mode(&dest), 0o600);
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "secret");
+    }
+}
+
+#[test]
+fn a_private_file_follows_the_rules_for_a_destination() {
+    let setup = Setup::new();
+    let dest = setup.file("b.txt", "old");
+    let files = setup.engine.env();
+    let error = files
+        .write_private_dest("dest", text(&dest), "a.txt", false, |_| panic!("called"))
+        .unwrap_err();
+    assert_eq!(error.details()["reason"], "file_exists");
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "old");
+}
+
 #[test]
 fn the_file_of_the_command_line_gets_the_result_of_the_call() {
     let setup = Setup::new();
