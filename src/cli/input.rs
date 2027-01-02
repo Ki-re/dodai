@@ -35,6 +35,11 @@ pub fn read<E>(args: &OpArgs, program: &str, operation: &Operation<E>) -> Result
     Ok(Value::Object(input))
 }
 
+/// A line without the byte order mark that some shells put before the text of a pipe.
+pub fn without_mark(line: &[u8]) -> &[u8] {
+    line.strip_prefix("\u{feff}".as_bytes()).unwrap_or(line)
+}
+
 fn json_input(args: &OpArgs) -> Result<Map<String, Value>> {
     let text = match (&args.json, &args.json_file) {
         (None, None) => return Ok(Map::new()),

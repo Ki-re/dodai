@@ -149,7 +149,7 @@ fn the_list_has_every_operation_as_a_tool_in_both_forms() {
     }
     // readOnly, destructive, idempotent
     for (name, expected) in [
-        ("item_add", [false, false, true]),
+        ("item_add", [false, false, false]),
         ("item_get", [true, false, true]),
         ("item_take", [false, true, true]),
         ("item_lend", [false, true, false]),
@@ -290,6 +290,16 @@ fn a_line_that_is_no_request_is_answered_without_an_id() {
         mcp.assert_silent();
     }
     assert_fails(&mcp.ask("ping", json!([])), -32602);
+    mcp.close();
+}
+
+#[test]
+fn a_byte_order_mark_is_no_part_of_the_first_line() {
+    let test = TestHome::new();
+    let mut mcp = Mcp::start(test.path());
+    mcp.0
+        .send_line("\u{feff}{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}");
+    assert_eq!(mcp.receive()["result"], json!({}));
     mcp.close();
 }
 

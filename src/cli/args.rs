@@ -172,9 +172,12 @@ pub fn parse<T: FromArgMatches>(
         .as_str()
         .unwrap_or("the arguments are not valid");
     let program = command.get_bin_name().unwrap_or_default();
-    Err(
-        Error::invalid_input("arguments", message).with_hint(format!(
-            "Run `{program} --help` for the accepted arguments."
-        )),
-    )
+    let hint = match error.kind() {
+        // Any other word is taken for an operation, so this is the operand of `help`.
+        ErrorKind::InvalidSubcommand => format!(
+            "Run `{program} <operation> --help` for an operation, `{program} ops` for their names."
+        ),
+        _ => format!("Run `{program} --help` for the accepted arguments."),
+    };
+    Err(Error::invalid_input("arguments", message).with_hint(hint))
 }
