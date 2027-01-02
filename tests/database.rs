@@ -91,8 +91,32 @@ fn a_migration_that_breaks_a_reference_changes_nothing() {
     let error = open(home.path(), &BROKEN).unwrap_err();
     assert_eq!(error.code(), ErrorCode::STORE);
     assert_eq!(error.details()["reason"], "broken_references");
+    assert_eq!(error.details()["tables"], serde_json::json!(["marks"]));
     let database = open(home.path(), &BEFORE).unwrap();
     assert_eq!(number(&database, "SELECT count(*) FROM items"), 1);
+}
+
+#[test]
+fn a_reference_that_was_broken_before_stops_an_upgrade_but_not_the_old_version() {
+    const BEFORE: Schema = shelf_with(&[of_shelf(0), of_shelf(1), PLAIN]);
+    const AFTER: Schema = shelf_with(&[
+        of_shelf(0),
+        of_shelf(1),
+        PLAIN,
+        "CREATE TABLE other (id TEXT) STRICT",
+    ]);
+    let home = store();
+    let database = open(home.path(), &BEFORE).unwrap();
+    database
+        .connection()
+        .execute_batch("PRAGMA foreign_keys = OFF; INSERT INTO marks VALUES ('nothing')")
+        .unwrap();
+    drop(database);
+    let error = open(home.path(), &AFTER).unwrap_err();
+    assert_eq!(error.details()["reason"], "broken_references");
+    assert!(error.message().contains("before the upgrade"), "{error}");
+    let database = open(home.path(), &BEFORE).unwrap();
+    assert_eq!(number(&database, "SELECT count(*) FROM marks"), 2);
 }
 
 #[test]
@@ -115,18 +139,20 @@ fn the_schema_alone_marks_the_file_as_one_of_the_product() {
 
 #[test]
 fn an_empty_file_with_a_version_is_not_a_new_store() {
-    let home = TestHome::new();
-    let path = home.path().join("shelf.db");
-    let other = rusqlite::Connection::open(&path).unwrap();
-    other.execute_batch("PRAGMA user_version = 1").unwrap();
-    drop(other);
-    let error = open(home.path(), &SHELF_SCHEMA).unwrap_err();
-    assert_eq!(error.details()["reason"], "not_a_shelf_store");
-    let other = rusqlite::Connection::open(&path).unwrap();
-    let tables: i64 = other
-        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(tables, 0);
+    for version in [1, -1, i32::MIN] {
+        let home = TestHome::new();
+        let path = home.path().join("shelf.db");
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other.pragma_update(None, "user_version", version).unwrap();
+        drop(other);
+        let error = open(home.path(), &SHELF_SCHEMA).unwrap_err();
+        assert_eq!(error.details()["reason"], "not_a_shelf_store", "{version}");
+        let other = rusqlite::Connection::open(&path).unwrap();
+        let tables: i64 = other
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(tables, 0);
+    }
 }
 
 #[cfg(unix)]

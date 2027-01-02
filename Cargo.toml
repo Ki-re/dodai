@@ -29,7 +29,8 @@ uuid = { version = "1.30", features = ["v7"] }
 
 [dev-dependencies]
 proptest = "1.12"
-# A crate of a product can turn this on for all. Tests run with it, because it is the harder case.
+# A crate of a product can turn this on for all. Tests run with it, because without it the maps are
+# sorted anyway. Cargo then uses it for every test, so none runs without it.
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 tempfile = "3.27"
 
