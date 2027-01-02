@@ -167,7 +167,7 @@ Dodai is not on crates.io, and its API may still change, so name a version by it
 
 ```toml
 [dependencies]
-dodai = { git = "https://github.com/Ki-re/dodai", tag = "v0.1.0", features = ["cli"] }
+dodai = { git = "https://github.com/Ki-re/dodai", tag = "v0.2.0", features = ["cli"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
