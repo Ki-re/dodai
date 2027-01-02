@@ -171,6 +171,34 @@ fn a_remote_store_that_fails_is_an_error_without_a_fallback_or_its_password() {
 }
 
 #[test]
+fn a_variable_that_is_not_unicode_is_no_reason_for_a_local_store() {
+    #[cfg(windows)]
+    let end: std::ffi::OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0xd800]);
+    #[cfg(unix)]
+    let end: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(vec![0xff]);
+    let mut value = std::ffi::OsString::from("hunter2");
+    value.push(end);
+    let setup = Setup::new();
+    let store = |argument: &str| {
+        let mut command = client(&setup.none(), "");
+        command.env("SHELF_STORE", &value).arg(argument);
+        command
+    };
+    let error = finish(&mut store("item_count")).error(2, "invalid_input");
+    assert!(!error.to_string().contains("hunter2"), "{error}");
+
+    let mut batch = Conversation::start(&mut store("batch"));
+    let answer = batch.ask(&json!({"op": "item_count"}));
+    assert_eq!(answer["error"], error);
+    assert!(batch.close().success());
+
+    let mut mcp = Conversation::start(&mut store("mcp"));
+    let answer = mcp.ask(&modern("tools/call", json!({"name": "item_count"})));
+    assert_eq!(tool_error(&answer), error);
+    assert!(mcp.close().success());
+}
+
+#[test]
 fn what_the_remote_store_does_not_offer_is_an_unknown_operation() {
     let setup = Setup::new();
     let id = add(setup.remote.path(), "Nail", 1);
