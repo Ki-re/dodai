@@ -485,11 +485,12 @@ fn parse_input<T: DeserializeOwned + JsonSchema>(fields: Map<String, Value>) -> 
         let takes_none =
             message.starts_with("unknown field") && message.ends_with(", there are no fields");
         if takes_none {
-            // The last part of the path stands for what was sent.
-            let holder = field.rsplit_once('.').map_or_else(
-                || "the input".to_owned(),
-                |(parent, _)| format!("`{parent}`"),
-            );
+            // `*` stands for the refused key. A tagged enum is reported at itself, without one.
+            let holder = match field.strip_suffix(".*").unwrap_or(&field) {
+                "*" => "the input".to_owned(),
+                _ if path.is_empty() => "the input".to_owned(),
+                holder => format!("`{holder}`"),
+            };
             return Error::invalid_input(&field, format!("{holder} takes no fields"));
         }
         let what = match (missing, message.rsplit_once(", expected ")) {
@@ -559,6 +560,24 @@ mod tests {
         inner: Nothing,
     }
 
+    #[derive(Debug, serde::Deserialize, JsonSchema)]
+    #[serde(tag = "type", deny_unknown_fields)]
+    enum Tagged {
+        Plain {},
+    }
+
+    #[derive(Debug, serde::Deserialize, JsonSchema)]
+    struct Holds {
+        #[expect(dead_code)]
+        inner: Tagged,
+    }
+
+    #[derive(Debug, serde::Deserialize, JsonSchema)]
+    struct Deep {
+        #[expect(dead_code)]
+        outer: Holds,
+    }
+
     #[test]
     fn what_takes_no_fields_is_named_without_the_placeholder() {
         fn message<T: DeserializeOwned + JsonSchema + std::fmt::Debug>(fields: Value) -> String {
@@ -572,6 +591,20 @@ mod tests {
         assert_eq!(
             message::<Outer>(json!({"inner": {"sent": 1}})),
             "`inner` takes no fields"
+        );
+        // Serde reports the error of a tagged enum at the enum, without the refused key.
+        let tagged = json!({"type": "Plain", "sent": 1});
+        assert_eq!(
+            message::<Tagged>(tagged.clone()),
+            "the input takes no fields"
+        );
+        assert_eq!(
+            message::<Holds>(json!({"inner": tagged})),
+            "`inner` takes no fields"
+        );
+        assert_eq!(
+            message::<Deep>(json!({"outer": {"inner": tagged}})),
+            "`outer.inner` takes no fields"
         );
     }
 }

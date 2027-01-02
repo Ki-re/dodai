@@ -9,7 +9,6 @@ Fixed:
 
 - The error for a field of an input without fields says "the input takes no fields", not
   "`*` takes no fields". `details.field` is still `*`.
-- A test now fails when two transactions would start their ids alike.
 - On Windows the store's database is recognised through a hard link, and when the home has a share
   name and the path a drive letter: `open_source` refuses it, and so does a write over such a hard
   link. This adds the dependency `same-file`, on Windows only.
