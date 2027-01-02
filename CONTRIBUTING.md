@@ -27,7 +27,7 @@ cargo test --all-features
 5. Open a pull request into `main`.
 
 `main` changes only through a pull request whose `ci` check is green. It runs the checks on
-Linux and Windows. For your first contribution it starts after a maintainer approved the run.
+Linux, Windows and macOS. For your first contribution it starts after a maintainer approved the run.
 
 You may use coding agents. You are responsible for what you send: read it, run it, and be
 able to explain it in the review.
