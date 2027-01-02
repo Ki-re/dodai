@@ -115,18 +115,20 @@ fn the_schema_alone_marks_the_file_as_one_of_the_product() {
 
 #[test]
 fn an_empty_file_with_a_version_is_not_a_new_store() {
-    let home = TestHome::new();
-    let path = home.path().join("shelf.db");
-    let other = rusqlite::Connection::open(&path).unwrap();
-    other.execute_batch("PRAGMA user_version = 1").unwrap();
-    drop(other);
-    let error = open(home.path(), &SHELF_SCHEMA).unwrap_err();
-    assert_eq!(error.details()["reason"], "not_a_shelf_store");
-    let other = rusqlite::Connection::open(&path).unwrap();
-    let tables: i64 = other
-        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(tables, 0);
+    for version in [1, -1, i32::MIN] {
+        let home = TestHome::new();
+        let path = home.path().join("shelf.db");
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other.pragma_update(None, "user_version", version).unwrap();
+        drop(other);
+        let error = open(home.path(), &SHELF_SCHEMA).unwrap_err();
+        assert_eq!(error.details()["reason"], "not_a_shelf_store", "{version}");
+        let other = rusqlite::Connection::open(&path).unwrap();
+        let tables: i64 = other
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(tables, 0);
+    }
 }
 
 #[cfg(unix)]

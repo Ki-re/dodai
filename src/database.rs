@@ -177,7 +177,8 @@ fn check_owner(conn: &Connection, path: &Path, schema: &Schema) -> Result<()> {
             _ => error.into(),
         })?;
     let application_id: i32 = conn.pragma_query_one(None, "application_id")?;
-    let is_new = objects == 0 && application_id == 0 && user_version(conn)? == 0;
+    let version: i32 = conn.pragma_query_one(None, "user_version")?;
+    let is_new = objects == 0 && application_id == 0 && version == 0;
     if !is_new && application_id != schema.application_id {
         return Err(foreign());
     }
