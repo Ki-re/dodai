@@ -84,6 +84,9 @@ pub struct OpArgs {
     /// Input fields; each wins over the same field of the JSON input
     #[arg(value_name = "KEY=VALUE")]
     pub fields: Vec<String>,
+    /// A text field whose value is the content of this file; repeatable
+    #[arg(long, value_name = "KEY=FILE")]
+    pub field_file: Vec<String>,
     /// The input as a JSON object; `-` reads it from stdin
     #[arg(long, value_name = "TEXT", conflicts_with = "json_file")]
     pub json: Option<String>,

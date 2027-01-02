@@ -155,6 +155,7 @@ jot ops                                        # the operations
 jot schema note_add                            # input and output of one
 jot note_add text="Ask about the lamp"         # one call, JSON on stdout
 jot note_add --json -                          # the input object from stdin
+jot note_add --field-file text=note.txt        # a field from a file, byte for byte
 jot note_add text="Dust it" --out note.json    # the result to a file
 jot batch                                      # one call per line of stdin
 jot mcp                                        # an MCP server on stdin and stdout
@@ -167,7 +168,7 @@ Dodai is not on crates.io, and its API may still change, so name a version by it
 
 ```toml
 [dependencies]
-dodai = { git = "https://github.com/Ki-re/dodai", tag = "v0.2.1", features = ["cli"] }
+dodai = { git = "https://github.com/Ki-re/dodai", tag = "v0.2.2", features = ["cli"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }

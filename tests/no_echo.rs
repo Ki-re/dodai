@@ -222,6 +222,7 @@ fn the_command_line_does_not_repeat_broken_json() {
             (&["item_add", "--json", &broken], "json"),
             (&["item_add", "--json", &text], "json"),
             (&["item_add", "--json-file", file], "json"),
+            (&["item_add", "--field-file", SENT], "arguments"),
         ],
     );
     let stdin = run_with_stdin(home, &["item_add", "--json", "-"], text.as_bytes());
