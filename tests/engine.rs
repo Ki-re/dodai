@@ -589,6 +589,7 @@ fn a_result_too_deep_for_a_retry_changes_nothing() {
     let error = add(125).map(drop).unwrap_err();
     assert_eq!(error.code(), ErrorCode::INVALID_INPUT, "{error}");
     assert_eq!(error.details()["field"], "input");
+    assert!(error.hint().unwrap().contains("stored data"), "{error}");
     assert_eq!(item_count(&engine), 0);
     // The key is free again, and the deepest result that fits can be got twice.
     assert!(!add(124).unwrap().replayed);
