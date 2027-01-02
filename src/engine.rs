@@ -63,6 +63,9 @@ impl<E> Engine<E> {
     /// Begins a transaction outside an operation: deferred for a read, immediate for a write. An
     /// operation has one already, so this is for other code, such as a `prepare` that reads
     /// through an engine of its own, and for tests.
+    ///
+    /// An immediate one holds the write lock of the store until it ends. Do no slow work in it and
+    /// write through no other engine of the same store, which would wait and then be `busy`.
     pub fn begin<'a>(
         &'a self,
         behavior: TransactionBehavior,
